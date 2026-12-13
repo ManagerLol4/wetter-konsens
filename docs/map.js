@@ -82,20 +82,19 @@
 
   // ---------- Radar Deutschland (DWD, inkl. 2-Std.-Vorhersage) ----------
   async function radarDE() {
-    const t = await fetch('https://maps.dwd.de/geoserver/dwd/Niederschlagsradar/wms?service=WMS&version=1.3.0&request=GetCapabilities').then(r => r.text());
-    const dim = (t.match(/<Dimension name="time"[^>]*>([^<]+)</) || [])[1];
-    const end = dim ? Date.parse(dim.split('/')[1]) : Math.floor(Date.now() / 3e5) * 3e5 + 2 * 36e5;
-    const now = Date.now();
+    // Zeitpunkte selbst berechnen (die Zeitliste vom DWD-Server lädt oft 30 s): Messung alle 5 Min., ca. 10 Min. Verzug,
+    // Vorhersage reicht ca. 2 Std. weiter. Raster von 15 Min.
+    const now = Date.now(), Q = 15 * 6e4;
+    const last = Math.floor((now - 10 * 6e4) / Q) * Q;
     frames = [];
-    for (let ts = end - 4 * 36e5; ts <= end; ts += 15 * 6e4) frames.push({ ts, fc: ts > now });
+    for (let ts = last - 2 * 36e5; ts <= last + 105 * 6e4; ts += Q) frames.push({ ts, fc: ts > last });
     frames.forEach(f => {
       f.layer = L.tileLayer.wms('https://maps.dwd.de/geoserver/dwd/wms', {
         layers: 'dwd:Niederschlagsradar', format: 'image/png', transparent: true, version: '1.3.0',
         time: new Date(f.ts).toISOString().replace('.000Z', 'Z'), opacity: 0, attribution: 'Radar: © DWD', tileSize: 512, zoomOffset: -1,
       });
     });
-    const cur = frames.reduce((b, f, i) => f.ts <= now ? i : b, 0);
-    setupFrames(cur);
+    setupFrames(frames.findIndex(f => f.ts === last));
     $('.map-note').textContent = 'Deutscher Wetterdienst · Messung der letzten 2 Std. + Vorhersage für 2 Std. (Nowcast).';
   }
 
