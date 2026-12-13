@@ -172,8 +172,8 @@ nav.bottom .badge { position: absolute; margin: -26px 0 0 22px; background: var(
 .ticks span { position: absolute; font-size: 9.5px; color: var(--muted); transform: translateX(-50%); top: 0; }
 .ticks em { position: absolute; top: -12px; height: 3px; background: var(--warn); opacity: .55; border-radius: 2px; } .ticks em.m { background: var(--accent); opacity: .6; }
 .jumps { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; margin: 14px 0 2px; } .jumps::-webkit-scrollbar { display: none; } .jumps button { flex: 1 1 0; min-width: 0; white-space: nowrap; min-height: 0; line-height: 1.2; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: var(--text); border-radius: 999px; padding: 6px 2px; font: inherit; font-size: 11.5px; font-weight: 600; } .jumps button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-.map-time .tlabel { font-size: 15px; font-weight: 700; min-width: 86px; text-align: right; font-variant-numeric: tabular-nums; line-height: 1.15; }
-.map-time .tlabel small { display: block; font-size: 10.5px; font-weight: 600; color: var(--muted); }
+.map-time .tlabel { font-size: 15px; font-weight: 700; width: 108px; flex: none; white-space: nowrap; overflow: hidden; text-align: right; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.map-time .tlabel small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 10.5px; font-weight: 600; color: var(--muted); }
 .map-time .tlabel small.fc { color: var(--warn); }
 .legend { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); margin-top: 8px; }
 .legend i { flex: 1; height: 8px; border-radius: 4px; }

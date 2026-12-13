@@ -8,8 +8,6 @@
     { id: 'temp', label: 'Temperatur', icon: '🌡️' },
     { id: 'lightning', label: 'Blitze', icon: '⚡' },
   ];
-  // Ausdehnung des DWD-Radarverbunds (großzügig)
-  const DWD_BOX = { w: 1.0, e: 19.5, s: 45.0, n: 56.6 };
 
   let map, el, mode = 'radar', frames = [], idx = -1, timer = null, owned = [], hour = 0, refreshT = null, gridReq = 0;
   let BEFORE = null; // Wetter-Ebenen werden vor dieser Ebene (Grenzen) eingefügt
@@ -140,43 +138,88 @@
   }
   const note = t => { $('.map-note').textContent = t; };
 
-  // ---------- Radar: weltweit von RainViewer, über Deutschland zusätzlich hochaufgelöst vom DWD ----------
-  // Der DWD-Teil ist eine Ergänzung: Lädt er langsam oder gar nicht, bleibt das Welt-Radar trotzdem sichtbar.
+  // ---------- Radar ----------
+  // Weltweit: RainViewer (Kacheln). Deutschland: DWD-Radarverbund (1 km) inkl. Vorhersage für knapp 2 Std.,
+  // als Rohdaten über Bright Sky – ein schneller Abruf statt vieler langsamer Bilder vom DWD-Kartenserver.
   const RV_SCHEME = 4; // kräftiges Grün-Gelb-Rot, gut sichtbar auf dunkler Karte
-  function dwdSrc(ts) {
-    const [x0, y0] = toM(DWD_BOX.w, DWD_BOX.s), [x1, y1] = toM(DWD_BOX.e, DWD_BOX.n);
-    const W = 820, H = Math.round(W * (y1 - y0) / (x1 - x0));
-    return {
-      type: 'image', coordinates: [[DWD_BOX.w, DWD_BOX.n], [DWD_BOX.e, DWD_BOX.n], [DWD_BOX.e, DWD_BOX.s], [DWD_BOX.w, DWD_BOX.s]],
-      url: 'https://maps.dwd.de/geoserver/dwd/wms?service=WMS&version=1.3.0&request=GetMap&layers=dwd:Niederschlagsradar&styles=&format=image/png&transparent=true' +
-        '&crs=EPSG:3857&bbox=' + [x0, y0, x1, y1].map(v => v.toFixed(0)).join(',') + '&width=' + W + '&height=' + H + '&time=' + new Date(ts).toISOString().replace('.000Z', 'Z'),
+  const BS_W = 1100, BS_H = 1200;
+  // DWD-Projektion (polarstereographisch, laut Bright-Sky-Doku) → Pixel (Spalte, Zeile) im 1-km-Raster
+  const STERE = (() => {
+    const a = 6378137, b = 6356752.3142451802, e = Math.sqrt(1 - b * b / (a * a));
+    const tf = p => Math.tan(Math.PI / 4 - p / 2) / Math.pow((1 - e * Math.sin(p)) / (1 + e * Math.sin(p)), e / 2);
+    const pc = 60 * D2R, mc = Math.cos(pc) / Math.sqrt(1 - e * e * Math.sin(pc) ** 2), tc = tf(pc);
+    return (lon, lat) => {
+      const rho = a * mc * tf(lat * D2R) / tc, l = (lon - 10) * D2R;
+      return [(rho * Math.sin(l) + 543196.83521776402) / 1000, (rho * Math.cos(l) - 3622588.8619310018) / 1000];
     };
+  })();
+  const BS_BOX = { w: 1.4, e: 18.8, s: 45.6, n: 55.9 };
+  let bsOut = null, bsData = null, bsPromise = null;
+  function makeLut() {
+    const y0 = mercY(BS_BOX.s), y1 = mercY(BS_BOX.n);
+    const W = 900, H = Math.round(W * (y1 - y0) / ((BS_BOX.e - BS_BOX.w) * D2R));
+    const lut = new Int32Array(W * H);
+    for (let j = 0; j < H; j++) {
+      const lat = latOf(y1 - (j + 0.5) / H * (y1 - y0));
+      for (let i = 0; i < W; i++) {
+        const [x, y] = STERE(BS_BOX.w + (i + 0.5) / W * (BS_BOX.e - BS_BOX.w), lat);
+        const c = Math.round(x), r = Math.round(y);
+        lut[j * W + i] = c >= 0 && c < BS_W && r >= 0 && r < BS_H ? r * BS_W + c : -1;
+      }
+    }
+    bsOut = { W, H, lut, coords: [[BS_BOX.w, BS_BOX.n], [BS_BOX.e, BS_BOX.n], [BS_BOX.e, BS_BOX.s], [BS_BOX.w, BS_BOX.s]] };
   }
+  // Farbtabelle (Index = Wert in 0,01 mm pro 5 Min.), Stufen wie beim DWD, Farben der App
+  const RSTEPS = [[0.1, [140, 230, 150]], [0.2, [95, 210, 115]], [0.4, [47, 184, 74]], [1, [30, 150, 50]], [2, [200, 220, 50]], [3, [240, 224, 64]], [5, [255, 200, 40]],
+    [7.5, [255, 160, 32]], [10, [255, 110, 30]], [15, [255, 42, 42]], [30, [220, 20, 60]], [45, [200, 20, 140]], [75, [192, 32, 176]], [100, [150, 40, 220]], [150, [255, 255, 255]]];
+  const rcolMMH = mmh => { let c = null; for (const s of RSTEPS) if (mmh >= s[0]) c = s[1]; return c; };
+  const RCOL = (() => {
+    const t = new Uint32Array(4096);
+    for (let v = 1; v < 4096; v++) { const c = rcolMMH(v * 0.12); if (c) t[v] = ((255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0; }
+    return t;
+  })();
+  async function loadBs() {
+    if (bsData && Date.now() - bsData.at < 4 * 6e4) return bsData;
+    const now = Date.now();
+    const j = await fetch('https://api.brightsky.dev/radar?format=compressed&date=' + new Date(now - 25 * 6e4).toISOString() + '&last_date=' + new Date(now + 3 * 36e5).toISOString())
+      .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+    bsData = { at: Date.now(), frames: j.radar.map(r => ({ ts: Date.parse(r.timestamp), b64: r.precipitation_5 })) };
+    return bsData;
+  }
+  async function bsImage(fr) {
+    if (fr.url) return fr.url;
+    if (!bsOut) makeLut();
+    const bin = Uint8Array.from(atob(fr.b64), c => c.charCodeAt(0));
+    const v = new Uint16Array(await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+    const cv = document.createElement('canvas'); cv.width = bsOut.W; cv.height = bsOut.H;
+    const ctx = cv.getContext('2d'), id = ctx.createImageData(bsOut.W, bsOut.H), px = new Uint32Array(id.data.buffer), lut = bsOut.lut;
+    for (let k = 0; k < lut.length; k++) { const s = lut[k]; if (s >= 0) { const x = v[s]; if (x) px[k] = RCOL[x < 4096 ? x : 4095]; } }
+    ctx.putImageData(id, 0, 0);
+    fr.url = cv.toDataURL('image/png');
+    return fr.url;
+  }
+
   async function radar() {
     const Q = 15 * 6e4, now = Date.now();
-    const dwdLast = Math.floor((now - 10 * 6e4) / (5 * 6e4)) * 5 * 6e4; // letzte DWD-Messung (alle 5 Min.)
+    bsPromise = loadBs().catch(() => null);
     let past = [], host = '';
     try {
       const j = await fetch('https://api.rainviewer.com/public/weather-maps.json').then(r => r.json());
       host = j.host; past = j.radar.past || [];
     } catch (e) { /* dann nur DWD */ }
-    frames = past.map(p => ({
-      ts: p.time * 1000, fc: false,
-      rv: { type: 'raster', tiles: [host + p.path + '/256/{z}/{x}/{y}/' + RV_SCHEME + '/1_1.png'], tileSize: 256, maxzoom: 7 },
-      dwd: dwdSrc(Math.min(p.time * 1000, dwdLast)), // neuestes Bild: das jüngste verfügbare DWD-Bild
-    }));
-    if (!frames.length) for (let ts = dwdLast - 2 * 36e5; ts <= dwdLast; ts += Q) frames.push({ ts, fc: false, dwd: dwdSrc(ts) });
-    const lastObs = frames.length ? frames[frames.length - 1].ts : dwdLast;
-    // Vorhersage (Nowcast) für die nächsten 2 Std. – nur Deutschland
-    for (let ts = lastObs + Q; ts <= dwdLast + 120 * 6e4; ts += Q) frames.push({ ts, fc: true, dwd: dwdSrc(ts) });
-    // Danach bis +48 Std.: stündlicher Durchschnitt der Wettermodelle (überall)
+    frames = past.map(p => ({ ts: p.time * 1000, fc: false, rv: { type: 'raster', tiles: [host + p.path + '/256/{z}/{x}/{y}/' + RV_SCHEME + '/1_1.png'], tileSize: 256, maxzoom: 7 } }));
+    const obs = Math.floor((now - 10 * 6e4) / (5 * 6e4)) * 5 * 6e4;
+    if (!frames.length) frames.push({ ts: obs, fc: false });
+    const lastObs = frames[frames.length - 1].ts;
+    // Radar-Vorhersage Deutschland (DWD), alle 15 Min. bis knapp +2 Std.
+    for (let ts = lastObs + Q; ts <= now + 105 * 6e4; ts += Q) frames.push({ ts, fc: true });
+    // Danach bis +48 Std.: Durchschnitt der Wettermodelle (überall), bis +12 Std. stündlich, dann alle 3 Std.
     const hourStart = Math.floor(now / 36e5) * 36e5, lastFc = frames[frames.length - 1].ts;
-    // stündlich bis +12 Std., danach alle 3 Std. (hält die Zeitleiste übersichtlich)
     for (let h = 1; h <= 48; h += h < 12 ? 1 : 3) { const ts = hourStart + h * 36e5; if (ts > lastFc + 20 * 6e4) frames.push({ ts, fc: true, model: true, hour: h }); }
     setupRange(frames.length, frames.reduce((b, f, i) => f.fc ? b : i, 0));
-    note('Bis jetzt: gemessenes Radar (weltweit RainViewer, über Deutschland genauer vom DWD). Danach 2 Std. DWD-Radarvorhersage für Deutschland, anschließend bis 48 Std. der Durchschnitt aus 6 Wettermodellen (überall).');
+    note('Bis jetzt: gemessenes Radar (weltweit RainViewer, über Deutschland genauer vom DWD). Danach knapp 2 Std. DWD-Radarvorhersage für Deutschland, anschließend bis 48 Std. der Durchschnitt aus 6 Wettermodellen (überall).');
     loadGrid(); // Modelldaten schon im Hintergrund holen
-    preloadDwd();
+    preloadBs();
   }
 
   // Welt-Radar: Ebene anlegen und warten, bis die sichtbaren Kacheln da sind (max. 6 s)
@@ -190,55 +233,27 @@
     });
     return f.rvReady;
   }
-  // DWD-Farben (laut DWD-Legende) auf die einheitliche Farbskala der App umrechnen;
-  // graue "keine Daten"-Fläche und violetter Rand des Messgebiets werden durchsichtig.
-  const DWD_MAP = [
-    ['33ffff', [140, 230, 150]], ['1acc9a', [95, 210, 115]], ['019934', [47, 184, 74]], ['4db31b', [30, 150, 50]], ['99cc01', [200, 220, 50]],
-    ['cce601', [240, 224, 64]], ['ffff01', [255, 200, 40]], ['ffc401', [255, 160, 32]], ['ff8901', [255, 110, 30]], ['ff4501', [255, 42, 42]],
-    ['fe0000', [220, 20, 60]], ['e5004c', [200, 20, 140]], ['cc0098', [192, 32, 176]], ['6600cb', [150, 40, 220]], ['0000fe', [255, 255, 255]],
-  ].map(([h, c]) => [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), c]);
-  function recolorDwd(img) {
-    const cv = document.createElement('canvas'); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
-    const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0);
-    const id = ctx.getImageData(0, 0, cv.width, cv.height), d = id.data;
-    for (let i = 0; i < d.length; i += 4) {
-      if (d[i + 3] === 0) continue;
-      const r = d[i], g = d[i + 1], b = d[i + 2];
-      let hit = null;
-      if (d[i + 3] > 150) for (const m of DWD_MAP) if (Math.abs(m[0] - r) + Math.abs(m[1] - g) + Math.abs(m[2] - b) < 18) { hit = m[3]; break; }
-      if (hit) { d[i] = hit[0]; d[i + 1] = hit[1]; d[i + 2] = hit[2]; d[i + 3] = 255; } else d[i + 3] = 0;
-    }
-    ctx.putImageData(id, 0, 0);
-    return cv.toDataURL('image/png');
+  // DWD-Bild (Deutschland, 1 km) für diesen Zeitpunkt erzeugen
+  function ensureBs(f) {
+    if (!f || f.model) return Promise.resolve();
+    if (f.bsReady) return f.bsReady;
+    f.bsReady = (async () => {
+      const d = await bsPromise;
+      if (!d) { f.bsFailed = true; return; }
+      const fr = d.frames.find(x => Math.abs(x.ts - f.ts) < 150000);
+      if (!fr) { f.bsNone = true; return; }
+      const url = await bsImage(fr);
+      if (mode !== 'radar' || !frames.includes(f)) return;
+      f.dwdLayer = addRaster({ type: 'image', url, coordinates: bsOut.coords }, 0);
+      applyOpacity();
+    })().catch(() => { f.bsFailed = true; });
+    return f.bsReady;
   }
-
-  // DWD-Bild im Hintergrund laden; sobald es da ist, wird es eingeblendet (falls der Zeitpunkt gerade angezeigt wird)
-  function ensureDwd(f) {
-    if (!f.dwd) return Promise.resolve();
-    if (f.dwdReady) return f.dwdReady;
-    f.dwdReady = new Promise(res => {
-      const img = new Image(); img.crossOrigin = 'anonymous';
-      let done = false;
-      const fin = ok => {
-        if (done) return; done = true; f.dwdFailed = !ok;
-        if (ok && mode === 'radar' && frames.includes(f)) {
-          let url = f.dwd.url;
-          try { url = recolorDwd(img); } catch (e) { /* Umfärben nicht möglich: Originalbild */ }
-          f.dwdLayer = addRaster({ type: 'image', url, coordinates: f.dwd.coordinates }, 0); applyOpacity(); if (frames[idx] === f) label(f);
-        }
-        res();
-      };
-      img.onload = () => fin(true); img.onerror = () => fin(false);
-      setTimeout(() => fin(false), 45000);
-      img.src = f.dwd.url;
-    });
-    return f.dwdReady;
-  }
-  async function preloadDwd() {
+  async function preloadBs() {
     // erst "jetzt", dann die Vorhersage, dann rückwärts in die Vergangenheit
     const nowI = frames.reduce((b, f, i) => f.fc ? b : i, 0);
     const order = [nowI, ...frames.map((_, i) => i).filter(i => i > nowI), ...frames.map((_, i) => i).filter(i => i < nowI).reverse()];
-    for (const i of order) { if (mode !== 'radar') return; await ensureDwd(frames[i]); }
+    for (const i of order) { if (mode !== 'radar') return; await ensureBs(frames[i]); if (frames[idx] === frames[i]) label(frames[i]); }
   }
   function applyOpacity() {
     frames.forEach((g, j) => {
@@ -294,19 +309,21 @@
     gridVis(false);
     label(f, !f.rvLayer && f.rv ? 'lädt …' : null);
     await ensureRv(f);
+    // Vorhersage-Bilder: altes Bild stehen lassen, bis das neue fertig ist (max. 4 s)
+    if (!f.rv) await Promise.race([ensureBs(f), new Promise(r => setTimeout(r, 4000))]);
     if (my !== showSeq) return;
     idx = i;
     applyOpacity();
     label(f);
-    ensureDwd(f);
-    if (timer) { const nx = frames[(i + 1) % frames.length]; ensureRv(nx); ensureDwd(nx); }
+    ensureBs(f).then(() => { if (frames[idx] === f) label(f); });
+    if (timer) { const nx = frames[(i + 1) % frames.length]; ensureRv(nx); ensureBs(nx); }
   }
   function gridVis(on) {
     for (const id of ['grid', 'gridlab']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
   }
   function label(f, override) {
-    let sub = f.model ? 'Modell-Prognose · in ' + f.hour + ' Std.' : f.fc ? 'Radar-Vorhersage DE' : rel(f.ts);
-    if (f.fc && f.dwd && !f.dwdLayer) sub = f.dwdFailed ? 'DWD gerade nicht erreichbar' : 'Vorhersage lädt …';
+    let sub = f.model ? 'Modelle · +' + f.hour + ' h' : f.fc ? 'Radar-Vorhersage' : rel(f.ts);
+    if (f.fc && !f.model && !f.dwdLayer) sub = f.bsFailed || f.bsNone ? 'nicht verfügbar' : 'lädt …';
     $('.tlabel').innerHTML = timeStr(f.ts) + '<small class="' + (f.fc ? 'fc' : '') + '">' + (override || sub) + '</small>';
   }
   function rel(ts) { const m = Math.round((Date.now() - ts) / 6e4); return m <= 15 ? 'aktuell' : 'vor ' + (m >= 60 ? Math.floor(m / 60) + ' Std. ' + (m % 60 ? m % 60 + ' Min.' : '') : m + ' Min.'); }
@@ -339,15 +356,15 @@
   // ---------- Modell-Durchschnitt als weiche Fläche ----------
   function gridSpec() {
     const z = map.getZoom();
-    let s = z >= 9 ? 0.08 : z >= 8 ? 0.15 : z >= 7 ? 0.3 : z >= 6 ? 0.5 : z >= 5 ? 0.9 : z >= 4 ? 1.6 : 3;
+    let s = z >= 9 ? 0.05 : z >= 8 ? 0.1 : z >= 7 ? 0.18 : z >= 6 ? 0.3 : z >= 5 ? 0.45 : z >= 4 ? 0.8 : 1.6;
     const b = map.getBounds();
     const w = b.getWest() - 1, e = b.getEast() + 1, so = Math.max(-80, b.getSouth() - 1), n = Math.min(80, b.getNorth() + 1);
     let i0, i1, j0, j1, sy;
     for (;;) {
       sy = s * D2R;
       i0 = Math.floor(w / s); i1 = Math.ceil(e / s); j0 = Math.floor(mercY(so) / sy); j1 = Math.ceil(mercY(n) / sy);
-      if ((i1 - i0 + 1) * (j1 - j0 + 1) <= 180) break;
-      s *= 1.5;
+      if ((i1 - i0 + 1) * (j1 - j0 + 1) <= 400) break;
+      s *= 1.25;
     }
     const pts = [];
     for (let j = j1; j >= j0; j--) for (let i = i0; i <= i1; i++) {
@@ -420,8 +437,53 @@
     return { times, T, P, S };
   }
 
+  // Regen aus den Modellen: Werte fein interpolieren und erst dann einfärben → klare Regengebiete
+  // mit Kanten wie beim Radar statt verwaschener Schleier. Schwacher oder nur von einzelnen
+  // Modellen erwarteter Regen wird abgeschwächt und fällt unter die Anzeigeschwelle.
+  function rainCanvas(g) {
+    const F = new Float32Array(g.cols * g.rows);
+    let ts = null;
+    g.pts.forEach((p, k) => {
+      const d = gridCache.get(p.key);
+      if (!d) { F[k] = NaN; return; }
+      const i = Math.min(hour, d.P.length - 1); ts = ts || d.times[i] * 1000;
+      const v = d.P[i] || 0, sh = d.S[i] || 0;
+      // volle Stärke erst, wenn mindestens die Hälfte der Modelle Regen erwartet; unter 25 % gar nicht
+      F[k] = v * Math.max(0, Math.min(1, (sh - 0.25) / 0.35));
+    });
+    const K = 12, W = g.cols * K, H = g.rows * K;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const ctx = cv.getContext('2d'), id = ctx.createImageData(W, H), px = new Uint32Array(id.data.buffer);
+    const at = (c, r) => F[Math.min(g.rows - 1, Math.max(0, r)) * g.cols + Math.min(g.cols - 1, Math.max(0, c))];
+    // kubische Interpolation (Catmull-Rom) → runde, natürliche Ränder statt Treppenstufen
+    const cw = t => [((-t + 2) * t - 1) * t / 2, (((3 * t - 5) * t) * t + 2) / 2, ((-3 * t + 4) * t + 1) * t / 2, ((t - 1) * t * t) / 2];
+    const WX = [];
+    for (let s = 0; s < K; s++) { const f = (s + 0.5) / K - 0.5; WX.push(cw(f < 0 ? f + 1 : f)); }
+    const cache = new Map();
+    for (let y = 0; y < H; y++) {
+      const gy = (y + 0.5) / K - 0.5, r0 = Math.floor(gy), wy = WX[y % K];
+      for (let x = 0; x < W; x++) {
+        const gx = (x + 0.5) / K - 0.5, c0 = Math.floor(gx), wx = WX[x % K];
+        let v = 0, bad = false;
+        for (let m = 0; m < 4 && !bad; m++) {
+          let row = 0;
+          for (let n = 0; n < 4; n++) { const q = at(c0 - 1 + n, r0 - 1 + m); if (q !== q) { bad = true; break; } row += q * wx[n]; }
+          v += row * wy[m];
+        }
+        if (bad || v < 0.2) continue;
+        const key = Math.min(200, Math.round(v * 10));
+        let col = cache.get(key);
+        if (col === undefined) { const cc = rcolMMH(key / 10); col = cc ? ((215 << 24) | (cc[2] << 16) | (cc[1] << 8) | cc[0]) >>> 0 : 0; cache.set(key, col); }
+        px[y * W + x] = col;
+      }
+    }
+    ctx.putImageData(id, 0, 0);
+    return { cv, ts };
+  }
+
   function paintGrid() {
     const g = lastGrid; if (!g) return;
+    if (mode !== 'temp') return paintRain(g);
     const cv = document.createElement('canvas'); cv.width = g.cols; cv.height = g.rows;
     const ctx = cv.getContext('2d'), img = ctx.createImageData(g.cols, g.rows);
     const labels = [];
@@ -443,6 +505,11 @@
       if (txt && row % every === 0 && col % every === 0) labels.push({ type: 'Feature', properties: { t: txt }, geometry: { type: 'Point', coordinates: [(g.i0 + col + 0.5) * g.s, p.lat] } });
     });
     ctx.putImageData(img, 0, 0);
+    putGrid(g, cv, labels);
+    if (ts && mode === 'temp') $('.tlabel').innerHTML = (hour === 0 ? 'Jetzt' : timeStr(ts)) + '<small class="' + (hour ? 'fc' : '') + '">' + (hour ? 'in ' + hour + ' Std.' : 'Modell-Durchschnitt') + '</small>';
+  }
+  function paintRain(g) { putGrid(g, rainCanvas(g).cv, []); }
+  function putGrid(g, cv, labels) {
     const coords = [[g.i0 * g.s, latOf((g.j1 + 1) * g.sy)], [(g.i1 + 1) * g.s, latOf((g.j1 + 1) * g.sy)], [(g.i1 + 1) * g.s, latOf(g.j0 * g.sy)], [g.i0 * g.s, latOf(g.j0 * g.sy)]];
     const url = cv.toDataURL();
     if (map.getSource('grid')) map.getSource('grid').updateImage({ url, coordinates: coords });
@@ -459,7 +526,6 @@
         paint: { 'text-color': '#fff', 'text-halo-color': 'rgba(0,0,0,.55)', 'text-halo-width': 1.3 } }, BEFORE);
       owned.push('gridlab');
     }
-    if (ts && mode === 'temp') $('.tlabel').innerHTML = (hour === 0 ? 'Jetzt' : timeStr(ts)) + '<small class="' + (hour ? 'fc' : '') + '">' + (hour ? 'in ' + hour + ' Std.' : 'Modell-Durchschnitt') + '</small>';
   }
 
   function legend() {
@@ -470,5 +536,5 @@
     else lg.innerHTML = bar('leicht', ['#8ce696', '#2fb84a', '#1e9632', '#f0e040', '#ffa020', '#ff2a2a', '#c020b0'], 'stark');
   }
 
-  window.WKMap = { init, invalidate, setPlaces, get map() { return map; }, get state() { return { idx, frames: frames.map(f => ({ t: new Date(f.ts).toISOString().slice(11, 16), fc: f.fc, model: !!f.model, rv: f.rvLayer, dwd: f.dwdLayer, dwdF: f.dwdFailed, hasDwd: !!f.dwd })) }; } };
+  window.WKMap = { init, invalidate, setPlaces, get map() { return map; }, get state() { return { idx, frames: frames.map(f => ({ t: new Date(f.ts).toISOString().slice(11, 16), fc: f.fc, model: !!f.model, rv: f.rvLayer, dwd: f.dwdLayer, bsF: !!f.bsFailed, bsNone: !!f.bsNone })) }; } };
 })();
