@@ -27,6 +27,8 @@
       let reloaded = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSw && !reloaded) { reloaded = true; location.reload(); } });
       try { swReg = await navigator.serviceWorker.register('sw.js'); swReg.update(); } catch (e) { console.warn('SW', e); }
+      // auch beim Zurückholen aus dem Hintergrund nach Updates schauen (Handy-Apps werden selten ganz geschlossen)
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && swReg) swReg.update().catch(() => {}); });
     }
     S.locs = await WK.load('locations', []);
     S.settings = Object.assign({}, WK.DEFAULT_SETTINGS, await WK.load('settings', {}));
