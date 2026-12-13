@@ -334,6 +334,14 @@
     h += nu('frost', 'Frost ab Tiefstwert ≤', '°C') + nu('heat', 'Hitze ab Höchstwert ≥', '°C') + nu('gust', 'Sturmböen ab', 'km/h') + nu('rainDay', 'Starkregen ab', 'mm/Tag') + nu('thunderShare', 'Gewitter, wenn ≥', '% Modelle') + nu('lookaheadDays', 'Vorausschau', 'Tage') + '</div>';
     h += '<h3 class="muted" style="margin:18px 4px 0;font-size:12px;text-transform:uppercase;letter-spacing:.05em">Wetterquellen (' + WK.SOURCES.length + ')</h3><div class="set">';
     h += WK.SOURCES.map(s => sw('src_' + s.id, !(st.disabled || []).includes(s.id), esc(s.name), esc(s.org))).join('') + '</div>';
+    // Kachelmannwetter: nur Links (öffnen die Seiten im Browser), keine Daten in der App
+    const link = (url, label, sub) => '<a class="row" href="' + url + '" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><label style="cursor:pointer">' + label + '<span class="sub">' + sub + '</span></label><span class="muted">↗</span></a>';
+    h += '<h3 class="muted" style="margin:18px 4px 0;font-size:12px;text-transform:uppercase;letter-spacing:.05em">Kachelmannwetter</h3><div class="set">';
+    h += link('https://kachelmannwetter.com/de', 'Kachelmannwetter', 'Startseite');
+    h += link('https://kachelmannwetter.com/de/regenradar', 'Regenradar', 'Radar HD+ für Deutschland');
+    h += link('https://kachelmannwetter.com/de/vorhersage', 'Vorhersage', 'Wettervorhersagen');
+    h += link('https://kachelmannwetter.com/de/blitze', 'Blitze', 'Blitzortung Deutschland');
+    h += link('https://www.youtube.com/@JoergKachelmann', 'YouTube: Jörg Kachelmann', 'Videos und Wetter-Einschätzungen') + '</div>';
     h += '<p class="muted" id="bgInfo" style="margin:14px 4px"></p></div>';
     $('#view-settings').innerHTML = h;
     bgStatus();

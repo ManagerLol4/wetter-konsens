@@ -217,9 +217,10 @@
     const hourStart = Math.floor(now / 36e5) * 36e5, lastFc = frames[frames.length - 1].ts;
     for (let h = 1; h <= 48; h += h < 12 ? 1 : 3) { const ts = hourStart + h * 36e5; if (ts > lastFc + 20 * 6e4) frames.push({ ts, fc: true, model: true, hour: h }); }
     setupRange(frames.length, frames.reduce((b, f, i) => f.fc ? b : i, 0));
-    note('Bis jetzt: gemessenes Radar (weltweit RainViewer, über Deutschland genauer vom DWD). Danach knapp 2 Std. DWD-Radarvorhersage für Deutschland, anschließend bis 48 Std. der Durchschnitt aus 6 Wettermodellen (überall).');
-    loadGrid(); // Modelldaten schon im Hintergrund holen
+    note('Bis jetzt: gemessenes Radar (weltweit RainViewer, über Deutschland genauer vom DWD). Danach knapp 2 Std. DWD-Radarvorhersage für Deutschland, anschließend bis 48 Std. das DWD-Modell ICON-EU für Europa (ca. 7 km). Wo das fehlt: Durchschnitt aus 6 Wettermodellen.');
+    loadGrid(); // Modell-Durchschnitt als Ersatz, falls ICON-EU fehlt oder noch lädt
     preloadBs();
+    preloadEu();
   }
 
   // Welt-Radar: Ebene anlegen und warten, bis die sichtbaren Kacheln da sind (max. 6 s)
@@ -249,6 +250,120 @@
     })().catch(() => { f.bsFailed = true; });
     return f.bsReady;
   }
+  // Nach dem Radar: Niederschlag 1 Std. aus ICON-EU (DWD-Modell, ca. 7 km) für Europa – feine Regengebiete
+  // statt grobem Raster. Der DWD-Server erlaubt keine eigenen Farben, daher werden seine Stufen umgefärbt.
+  const EU_BOX = { w: -15, e: 35, s: 35, n: 65 };
+  const EU_COORDS = [[EU_BOX.w, EU_BOX.n], [EU_BOX.e, EU_BOX.n], [EU_BOX.e, EU_BOX.s], [EU_BOX.w, EU_BOX.s]];
+  const EU_MAP = [['c0c0c0', [95, 210, 115]], ['fefec0', [240, 224, 64]], ['fefe5b', [255, 160, 32]], ['cff200', [255, 110, 30]], ['a0d625', [255, 42, 42]],
+    ['36c969', [255, 42, 42]], ['00d7d7', [255, 42, 42]], ['00a6dd', [220, 20, 60]], ['0000fe', [200, 20, 140]], ['9730c2', [192, 32, 176]],
+    ['d926c7', [150, 40, 220]], ['fe0000', [150, 40, 220]], ['a00000', [150, 40, 220]], ['606060', [150, 40, 220]]]
+    .map(([h, c]) => [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), c]);
+  // Vorgeladene Bilder (GitHub-Ablauf, schnell); fehlt eins, direkt beim DWD fragen
+  let euIndex = null;
+  const loadEuIndex = () => euIndex || (euIndex = fetch('data/icon/index.json?t=' + Math.floor(Date.now() / 3e5))
+    .then(r => r.ok ? r.json() : null).catch(() => null));
+  async function euSrcUrl(ts) {
+    const ix = await loadEuIndex(), iso = new Date(ts).toISOString().replace('.000Z', 'Z');
+    return ix && ix.frames && ix.frames[iso] ? 'data/icon/' + ix.frames[iso] : euUrl(ts);
+  }
+  function euUrl(ts) {
+    const [x0, y0] = toM(EU_BOX.w, EU_BOX.s), [x1, y1] = toM(EU_BOX.e, EU_BOX.n);
+    const W = 900, H = Math.round(W * (y1 - y0) / (x1 - x0));
+    return 'https://maps.dwd.de/geoserver/dwd/wms?service=WMS&version=1.3.0&request=GetMap&layers=dwd:Icon-eu_reg00625_fd_sl_TOTPREC01H&styles=&format=image/png&transparent=true' +
+      '&crs=EPSG:3857&bbox=' + [x0, y0, x1, y1].map(v => v.toFixed(0)).join(',') + '&width=' + W + '&height=' + H + '&time=' + new Date(ts).toISOString().replace('.000Z', 'Z');
+  }
+  // ICON-EU-Bild in Stufen zerlegen (0 = 0,1–2 mm, 1 = 2–5 mm, …; 255 = trocken)
+  function euClasses(img) {
+    const cv = document.createElement('canvas'); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+    const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(0, 0, cv.width, cv.height).data, cls = new Uint8Array(cv.width * cv.height).fill(255);
+    for (let i = 0, k = 0; i < d.length; i += 4, k++) {
+      if (d[i + 3] <= 100) continue;
+      for (let m = 0; m < EU_MAP.length; m++) {
+        const e = EU_MAP[m];
+        if (Math.abs(e[0] - d[i]) + Math.abs(e[1] - d[i + 1]) + Math.abs(e[2] - d[i + 2]) < 24) { cls[k] = m; break; }
+      }
+    }
+    return { W: cv.width, H: cv.height, cls };
+  }
+  // Bild zeichnen: Form aus ICON-EU, Stärke innerhalb der untersten Stufe und Sicherheit aus dem
+  // Durchschnitt der 6 Modelle (blasser, wo nur wenige Modelle Regen erwarten).
+  let gridVer = 0;
+  function renderEu(f) {
+    const { W, H, cls } = f.eu;
+    const g = lastGrid;
+    let colOf = null, rowOf = null, Pg = null, Sg = null;
+    if (g) {
+      Pg = new Float32Array(g.pts.length); Sg = new Float32Array(g.pts.length);
+      g.pts.forEach((p, k) => {
+        const d = gridCache.get(p.key), i = d ? Math.min(f.hour, d.P.length - 1) : 0;
+        Pg[k] = d && d.P[i] != null ? d.P[i] : NaN; Sg[k] = d && d.S[i] != null ? d.S[i] : NaN;
+      });
+      const y0 = mercY(EU_BOX.n), y1 = mercY(EU_BOX.s);
+      colOf = new Float32Array(W); rowOf = new Float32Array(H);
+      for (let x = 0; x < W; x++) colOf[x] = (EU_BOX.w + (x + 0.5) / W * (EU_BOX.e - EU_BOX.w)) / g.s - g.i0 - 0.5;
+      for (let y = 0; y < H; y++) rowOf[y] = g.j1 + 0.5 - (y0 + (y + 0.5) / H * (y1 - y0)) / g.sy;
+    }
+    const sample = (A, c, r) => {
+      if (c < -0.5 || r < -0.5 || c > g.cols - 0.5 || r > g.rows - 0.5) return NaN;
+      const c0 = Math.max(0, Math.min(g.cols - 1, Math.floor(c))), r0 = Math.max(0, Math.min(g.rows - 1, Math.floor(r)));
+      const c1 = Math.min(g.cols - 1, c0 + 1), r1 = Math.min(g.rows - 1, r0 + 1), fx = Math.max(0, Math.min(1, c - c0)), fy = Math.max(0, Math.min(1, r - r0));
+      const a = A[r0 * g.cols + c0], b = A[r0 * g.cols + c1], cc = A[r1 * g.cols + c0], d = A[r1 * g.cols + c1];
+      return (a * (1 - fx) + b * fx) * (1 - fy) + (cc * (1 - fx) + d * fx) * fy;
+    };
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const ctx = cv.getContext('2d'), id = ctx.createImageData(W, H), px = new Uint32Array(id.data.buffer);
+    const pack = (c, a) => ((a << 24) | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0;
+    for (let y = 0, k = 0; y < H; y++) for (let x = 0; x < W; x++, k++) {
+      const m = cls[k]; if (m === 255) continue;
+      let col = EU_MAP[m][3], alpha = 235;
+      if (g) {
+        const P = sample(Pg, colOf[x], rowOf[y]), S = sample(Sg, colOf[x], rowOf[y]);
+        if (P === P && m === 0) col = rcolMMH(Math.max(0.1, Math.min(1.99, P))) || col;
+        if (S === S) alpha = Math.round(235 * (0.4 + 0.6 * Math.max(0, Math.min(1, (S - 0.15) / 0.45))));
+      }
+      px[k] = pack(col, alpha);
+    }
+    ctx.putImageData(id, 0, 0);
+    const url = cv.toDataURL('image/png');
+    f.euVer = gridVer;
+    if (f.dwdLayer && map.getSource(f.dwdLayer)) map.getSource(f.dwdLayer).updateImage({ url, coordinates: EU_COORDS });
+    else { f.dwdLayer = addRaster({ type: 'image', url, coordinates: EU_COORDS }, 0); applyOpacity(); }
+  }
+  function ensureEu(f) {
+    if (!f || !f.model) return Promise.resolve();
+    if (f.euReady) return f.euReady;
+    f.euReady = new Promise(res => {
+      const img = new Image(); img.crossOrigin = 'anonymous';
+      let done = false;
+      const fin = ok => {
+        if (done) return; done = true;
+        if (ok && mode === 'radar' && frames.includes(f)) {
+          try {
+            f.eu = euClasses(img);
+            if (frames[idx] === f) { renderEu(f); gridVis(false); label(f); }
+          } catch (e) { f.euFailed = true; }
+        } else f.euFailed = true;
+        res();
+      };
+      img.onload = () => fin(true); img.onerror = () => fin(false);
+      setTimeout(() => fin(false), 30000);
+      euSrcUrl(f.ts).then(u => { img.src = u; });
+    });
+    return f.euReady;
+  }
+  // Modell-Durchschnitt hat sich geändert (neue Daten, Kartenausschnitt): aktuelles Bild neu zeichnen
+  function euGridChanged() {
+    gridVer++;
+    const f = frames[idx];
+    if (mode === 'radar' && f && f.model && f.eu) renderEu(f);
+  }
+  async function preloadEu() {
+    const list = frames.filter(f => f.model);
+    const worker = async () => { while (list.length && mode === 'radar') await ensureEu(list.shift()); };
+    await Promise.all([worker(), worker()]);
+  }
+
   async function preloadBs() {
     // erst "jetzt", dann die Vorhersage, dann rückwärts in die Vergangenheit
     const nowI = frames.reduce((b, f, i) => f.fc ? b : i, 0);
@@ -298,12 +413,16 @@
     if (!frames.length) { hour = i; paintGrid(); return; }
     const f = frames[i], my = ++showSeq;
     if (f.model) {
+      // altes Bild stehen lassen, bis das ICON-EU-Bild da ist (max. 3 s), sonst Modell-Durchschnitt
+      if (!f.eu && !f.euFailed) { label(f, 'lädt …'); await Promise.race([ensureEu(f), new Promise(r => setTimeout(r, 3000))]); }
+      if (my !== showSeq) return;
       idx = i; hour = f.hour;
-      applyOpacity(); // Radarbilder aus
-      gridVis(true);
-      label(f, lastGrid ? null : 'Modelle laden …');
-      if (!lastGrid) await loadGrid(); else paintGrid();
+      if (f.eu && (f.euVer !== gridVer || !f.dwdLayer)) renderEu(f);
+      applyOpacity();
+      if (f.dwdLayer) gridVis(false);
+      else { gridVis(true); if (!lastGrid) await loadGrid(); else paintGrid(); }
       if (my === showSeq) label(f);
+      if (timer) ensureEu(frames[(i + 1) % frames.length]);
       return;
     }
     gridVis(false);
@@ -322,7 +441,7 @@
     for (const id of ['grid', 'gridlab']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
   }
   function label(f, override) {
-    let sub = f.model ? 'Modelle · +' + f.hour + ' h' : f.fc ? 'Radar-Vorhersage' : rel(f.ts);
+    let sub = f.model ? (f.dwdLayer ? 'ICON-EU · +' : 'Modelle · +') + f.hour + ' h' : f.fc ? 'Radar-Vorhersage' : rel(f.ts);
     if (f.fc && !f.model && !f.dwdLayer) sub = f.bsFailed || f.bsNone ? 'nicht verfügbar' : 'lädt …';
     $('.tlabel').innerHTML = timeStr(f.ts) + '<small class="' + (f.fc ? 'fc' : '') + '">' + (override || sub) + '</small>';
   }
@@ -392,7 +511,7 @@
       WK.save('gridCache', out);
     }, 1500);
   }
-  const gridVisible = () => mode === 'temp' || (mode === 'radar' && frames[idx] && frames[idx].model);
+  const gridVisible = () => mode === 'temp' || (mode === 'radar' && frames[idx] && frames[idx].model && !frames[idx].dwdLayer);
   async function loadGrid() {
     await loadCache();
     const my = ++gridReq;
@@ -400,6 +519,7 @@
     const fresh = Date.now() - 30 * 6e4, hourStart = Math.floor(Date.now() / 36e5) * 3600;
     const missing = g.pts.filter(p => { const c = gridCache.get(p.key); return !c || c.at < fresh || c.times[0] !== hourStart; });
     lastGrid = g;
+    euGridChanged();
     if (gridVisible()) paintGrid();
     if (!missing.length) { if (mode === 'temp') noteTemp(); return; }
     if (mode === 'temp') note('Lade Durchschnitt aus ' + GRID_MODELS.length + ' Wettermodellen …');
@@ -412,7 +532,7 @@
       try {
         const j = await fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
         (Array.isArray(j) ? j : [j]).forEach((loc, q) => gridCache.set(chunk[q].key, { at: Date.now(), ...reduce(loc.hourly) }));
-        if (my === gridReq && gridVisible()) paintGrid();
+        if (my === gridReq) { euGridChanged(); if (gridVisible()) paintGrid(); }
       } catch (e) { failed = e; }
     }));
     if (my !== gridReq) return;

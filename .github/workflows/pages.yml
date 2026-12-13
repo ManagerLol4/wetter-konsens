@@ -30,6 +30,10 @@ jobs:
           node-version: 22
       - name: NINA-Warnungen holen
         run: node scripts/nina.mjs
+      - name: Regen-Vorhersage ICON-EU holen (DWD-Server ist oft langsam)
+        run: node scripts/icon.mjs
+        continue-on-error: true
+        timeout-minutes: 6
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
