@@ -1,7 +1,7 @@
 /* Wetter-Konsens – Service Worker: Offline-Start, Hintergrund-Prüfung, Benachrichtigungen */
 importScripts('core.js');
 
-const SHELL = 'wk-shell-v15';
+const SHELL = 'wk-shell-v16';
 const FILES = ['./', 'index.html', 'app.js', 'core.js', 'map.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge-96.png'];
 
 self.addEventListener('install', e => {

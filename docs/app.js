@@ -174,7 +174,7 @@
       (today ? '<div class="hl">H ' + fmt(today.Tx.mean) + '° · T ' + fmt(today.Tn.mean) + '°</div>' : '') + '</div>' +
       '<div class="hero-ico">' + WK.iconFor(h.k, h.night) + '</div></div>' +
       '<div class="hero-line">' + esc(line) + '</div>' +
-      '<div class="pills"><span class="pill"><b>' + h.n + '</b> Quellen</span><span class="pill">Spanne <b>' + fmt(h.T.min) + '…' + fmt(h.T.max) + '°</b></span>' +
+      '<div class="pills"><span class="pill"><b>' + h.n + '</b> Quellen</span><span class="pill">Spanne <b>' + fmt(h.T.min) + '–' + fmt(h.T.max) + '°</b></span>' +
       '<span class="pill">' + (age < 1 ? 'gerade aktualisiert' : 'vor ' + age + ' Min.') + '</span></div></div>';
   }
   function hh(ts, off) { return new Date((ts + off) * 1000).toISOString().slice(11, 16); }
@@ -195,7 +195,7 @@
       const label = i === 0 ? 'Jetzt' : t === '00:00' ? WK.dayName(WK.dayKey(p.ts, cons.offset), WK.dayKey(H[0].ts, cons.offset)).replace(/^./, c => c.toUpperCase()) : t.slice(0, 2) + ' Uhr';
       const pm = p.P ? p.P.mean : 0;
       return '<div class="hr' + (i === 0 ? ' now' : '') + (t === '00:00' ? ' day0' : '') + (S.openHour === p.ts ? ' sel' : '') + '" data-hour="' + p.ts + '"><span class="t">' + label + '</span><span class="ic">' + WK.iconFor(p.k, p.night) + '</span>' +
-        '<span class="v">' + fmt(p.T.mean) + '°</span><span class="sp">' + fmt(p.T.min) + '…' + fmt(p.T.max) + '</span>' +
+        '<span class="v">' + fmt(p.T.mean) + '°</span><span class="sp">' + fmt(p.T.min) + '–' + fmt(p.T.max) + '</span>' +
         '<span class="rainbar"><i style="height:' + (pm > 0.05 ? Math.max(8, pm / maxP * 100) : 0) + '%;opacity:' + (0.4 + p.pp / 170) + '"></i></span>' +
         '<span class="pp">' + (p.pp >= 20 ? p.pp + '%' : '') + '</span></div>';
     }).join('');
@@ -224,7 +224,7 @@
     const sum = H.slice(i === 0 ? 0 : 1, i + 1).reduce((a, h) => a + (h.P ? h.P.mean : 0), 0);
     const arrow = p.D != null ? ' <span class="wdir" style="transform:rotate(' + Math.round(p.D + 180) + 'deg)">↑</span>' : '';
     let h = '<div class="hdet"><div class="hdet-h">' + WK.iconFor(p.k, p.night) + ' <b>' + esc(title) + '</b><span class="muted"> · ' + p.n + ' Quellen</span></div><div class="stats">';
-    h += stat('Temperatur', fmt(p.T.mean, 1) + '°', (p.A ? 'gefühlt ' + fmt(p.A.mean) + '° · ' : '') + 'Spanne ' + fmt(p.T.min) + '…' + fmt(p.T.max) + '°');
+    h += stat('Temperatur', fmt(p.T.mean, 1) + '°', (p.A ? 'gefühlt ' + fmt(p.A.mean) + '° · ' : '') + 'Spanne ' + fmt(p.T.min) + '–' + fmt(p.T.max) + '°');
     h += stat('Regen in dieser Stunde', pm >= 0.05 ? fmt(pm, 1) + ' mm' : 'trocken',
       rainName(pm) + (p.P && p.P.max >= 0.1 ? ' · Spanne ' + fmt(p.P.min, 1) + '–' + fmt(p.P.max, 1) + ' mm' : '') + '<br>' + p.pp + ' % der Modelle erwarten Regen', p.pp, 'var(--rain)');
     h += stat('Wind', p.W ? fmt(p.W.mean) + ' km/h' + arrow : '–',
