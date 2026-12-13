@@ -1,0 +1,181 @@
+# Wetter-Konsens – Home-Assistant-Paket (Push-Nachrichten im Hintergrund für den Ort "Zuhause")
+# Ablage: /config/packages/wetter_konsens.yaml  (in configuration.yaml muss stehen:
+#   homeassistant:
+#     packages: !include_dir_named packages )
+# Danach: DEIN_HANDY unten durch den Namen des Benachrichtigungsdienstes ersetzen
+# (Entwicklerwerkzeuge → Aktionen → "notify.mobile_app_…") und Home Assistant neu starten.
+
+rest:
+  # 10 Wettermodelle über Open-Meteo, 3 Tage, Tageswerte
+  - resource_template: >-
+      https://api.open-meteo.com/v1/forecast?latitude={{ state_attr('zone.home','latitude') }}&longitude={{ state_attr('zone.home','longitude') }}&daily=temperature_2m_min,temperature_2m_max,precipitation_sum,wind_gusts_10m_max,weather_code,snowfall_sum&models=icon_seamless,ecmwf_ifs025,ecmwf_aifs025_single,gfs_seamless,gem_seamless,meteofrance_seamless,ukmo_seamless,jma_seamless,cma_grapes_global,bom_access_global&forecast_days=3&timezone=auto
+    scan_interval: 3600
+    timeout: 30
+    sensor:
+      - name: "Wetter-Konsens Rohdaten"
+        unique_id: wetter_konsens_rohdaten
+        value_template: "{{ (value_json.daily.time | default([]) | count) > 0 }}"
+        json_attributes:
+          - daily
+
+  # Amtliche DWD-Warnungen (über Bright Sky)
+  - resource_template: >-
+      https://api.brightsky.dev/alerts?lat={{ state_attr('zone.home','latitude') }}&lon={{ state_attr('zone.home','longitude') }}
+    scan_interval: 600
+    timeout: 30
+    sensor:
+      - name: "Wetter-Konsens DWD-Warnungen"
+        unique_id: wetter_konsens_dwd_warnungen
+        value_template: "{{ value_json.alerts | default([]) | count }}"
+        json_attributes:
+          - alerts
+
+input_text:
+  wetter_konsens_gemeldet:
+    name: "Wetter-Konsens bereits gemeldete Warnungen"
+    max: 255
+
+template:
+  - sensor:
+      - name: "Wetter-Konsens morgen"
+        unique_id: wetter_konsens_morgen
+        icon: mdi:weather-partly-snowy-rainy
+        # Zustand = Anzahl Modelle mit Daten für morgen; Werte stehen in den Attributen (Durchschnitt aller Modelle)
+        state: >
+          {% set d = state_attr('sensor.wetter_konsens_rohdaten','daily') or {} %}
+          {% set ns = namespace(n=0) %}
+          {% for k in d if k.startswith('temperature_2m_max_') and d[k][1] is number %}{% set ns.n = ns.n + 1 %}{% endfor %}
+          {{ ns.n }}
+        attributes:
+          tiefstwert: >
+            {% set d = state_attr('sensor.wetter_konsens_rohdaten','daily') or {} %}
+            {% set ns = namespace(v=[]) %}
+            {% for k in d if k.startswith('temperature_2m_min_') and d[k][1] is number %}{% set ns.v = ns.v + [d[k][1]] %}{% endfor %}
+            {{ (ns.v | sum / ns.v | count) | round(1) if ns.v else none }}
+          hoechstwert: >
+            {% set d = state_attr('sensor.wetter_konsens_rohdaten','daily') or {} %}
+            {% set ns = namespace(v=[]) %}
+            {% for k in d if k.startswith('temperature_2m_max_') and d[k][1] is number %}{% set ns.v = ns.v + [d[k][1]] %}{% endfor %}
+            {{ (ns.v | sum / ns.v | count) | round(1) if ns.v else none }}
+          regen_mm: >
+            {% set d = state_attr('sensor.wetter_konsens_rohdaten','daily') or {} %}
+            {% set ns = namespace(v=[]) %}
+            {% for k in d if k.startswith('precipitation_sum_') and d[k][1] is number %}{% set ns.v = ns.v + [d[k][1]] %}{% endfor %}
+            {{ (ns.v | sum / ns.v | count) | round(1) if ns.v else none }}
+          regen_anteil: >
+            {% set d = state_attr('sensor.wetter_konsens_rohdaten','daily') or {} %}
+            {% set ns = namespace(v=[], j=0) %}
+            {% for k in d if k.startswith('precipitation_sum_') and d[k][1] is number %}{% set ns.v = ns.v + [d[k][1]] %}{% if d[k][1] >= 0.5 %}{% set ns.j = ns.j + 1 %}{% endif %}{% endfor %}
+            {{ (100 * ns.j / ns.v | count) | round(0) if ns.v else none }}
+          boeen_kmh: >
+            {% set d = state_attr('sensor.wetter_konsens_rohdaten','daily') or {} %}
+            {% set ns = namespace(v=[]) %}
+            {% for k in d if k.startswith('wind_gusts_10m_max_') and d[k][1] is number %}{% set ns.v = ns.v + [d[k][1]] %}{% endfor %}
+            {{ (ns.v | sum / ns.v | count) | round(0) if ns.v else none }}
+          schnee_cm: >
+            {% set d = state_attr('sensor.wetter_konsens_rohdaten','daily') or {} %}
+            {% set ns = namespace(v=[]) %}
+            {% for k in d if k.startswith('snowfall_sum_') and d[k][1] is number %}{% set ns.v = ns.v + [d[k][1]] %}{% endfor %}
+            {{ (ns.v | sum / ns.v | count) | round(1) if ns.v else none }}
+          gewitter_anteil: >
+            {% set d = state_attr('sensor.wetter_konsens_rohdaten','daily') or {} %}
+            {% set ns = namespace(n=0, j=0) %}
+            {% for k in d if k.startswith('weather_code_') and d[k][1] is number %}{% set ns.n = ns.n + 1 %}{% if d[k][1] >= 95 %}{% set ns.j = ns.j + 1 %}{% endif %}{% endfor %}
+            {{ (100 * ns.j / ns.n) | round(0) if ns.n else none }}
+
+automation:
+  - id: wetter_konsens_abendvorschau
+    alias: "Wetter-Konsens: Vorschau auf morgen"
+    description: "Meldet um 18:30, wenn die Modelle für morgen Frost, Sturm, Starkregen, Gewitter, Schnee oder Hitze erwarten. Holt verpasste Meldungen nach einem Neustart nach."
+    mode: single
+    triggers:
+      - trigger: time
+        at: "18:30:00"
+      - trigger: time_pattern
+        minutes: "/10"
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - condition: time
+        after: "18:30:00"
+        before: "22:00:00"
+      # höchstens einmal pro Tag
+      - condition: template
+        value_template: >
+          {{ this.attributes.last_triggered is none or
+             as_local(this.attributes.last_triggered).date() < now().date() }}
+      - condition: template
+        value_template: "{{ states('sensor.wetter_konsens_morgen') | int(0) >= 3 }}"
+      - condition: template
+        value_template: "{{ meldungen | count > 0 }}"
+    variables:
+      s: sensor.wetter_konsens_morgen
+      frost: 0
+      hitze: 30
+      boeen: 60
+      starkregen: 15
+      gewitter: 30
+      meldungen: >
+        {% set a = states[s].attributes if states[s] else {} %}
+        {% set m = [] %}
+        {% if a.tiefstwert is number and a.tiefstwert <= frost %}{% set m = m + ['❄️ Frost: ' ~ a.tiefstwert ~ ' °C'] %}{% endif %}
+        {% if a.hoechstwert is number and a.hoechstwert >= hitze %}{% set m = m + ['🔥 Hitze: ' ~ a.hoechstwert ~ ' °C'] %}{% endif %}
+        {% if a.boeen_kmh is number and a.boeen_kmh >= boeen %}{% set m = m + ['💨 Böen bis ' ~ a.boeen_kmh ~ ' km/h'] %}{% endif %}
+        {% if a.regen_mm is number and a.regen_mm >= starkregen %}{% set m = m + ['🌧️ Starkregen: ' ~ a.regen_mm ~ ' mm'] %}{% endif %}
+        {% if a.gewitter_anteil is number and a.gewitter_anteil >= gewitter %}{% set m = m + ['⛈️ Gewitter (' ~ a.gewitter_anteil ~ ' % der Modelle)'] %}{% endif %}
+        {% if a.schnee_cm is number and a.schnee_cm >= 1 %}{% set m = m + ['🌨️ Schnee: ' ~ a.schnee_cm ~ ' cm'] %}{% endif %}
+        {{ m }}
+    actions:
+      - action: notify.mobile_app_DEIN_HANDY
+        data:
+          title: "Wetter morgen ({{ states(s) }} Modelle)"
+          message: >-
+            {{ meldungen | join('\n') }}{{ '\n' }}⌀ {{ state_attr(s,'tiefstwert') }} / {{ state_attr(s,'hoechstwert') }} °C, Regen bei {{ state_attr(s,'regen_anteil') }} % der Modelle
+          data:
+            tag: wetter-konsens-morgen
+            group: wetter-konsens
+
+  - id: wetter_konsens_dwd
+    alias: "Wetter-Konsens: DWD-Warnungen"
+    description: "Schickt jede neue amtliche DWD-Warnung für Zuhause einmal aufs Handy. Merkt sich gemeldete Warnungen, damit nach Neustarts nichts doppelt oder verloren geht."
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: sensor.wetter_konsens_dwd_warnungen
+      - trigger: time_pattern
+        minutes: "/5"
+      - trigger: homeassistant
+        event: start
+    variables:
+      alle: "{{ state_attr('sensor.wetter_konsens_dwd_warnungen','alerts') or [] }}"
+      gemeldet: "{{ states('input_text.wetter_konsens_gemeldet') }}"
+      neu: >
+        {% set g = gemeldet.split(',') %}
+        {% set ns = namespace(n=[]) %}
+        {% for a in alle if a.alert_id is defined and a.alert_id[-8:] not in g %}{% set ns.n = ns.n + [a] %}{% endfor %}
+        {{ ns.n }}
+    conditions:
+      - condition: template
+        value_template: "{{ neu | count > 0 }}"
+    actions:
+      - repeat:
+          for_each: "{{ neu }}"
+          sequence:
+            - action: notify.mobile_app_DEIN_HANDY
+              data:
+                title: "⚠️ {{ repeat.item.headline_de }}"
+                message: "{{ repeat.item.description_de }}"
+                data:
+                  tag: "dwd-{{ repeat.item.alert_id[-8:] }}"
+                  group: wetter-konsens
+                  channel: Wetterwarnungen
+                  importance: "{{ 'high' if repeat.item.severity in ['severe','extreme'] else 'default' }}"
+      # Kurz-IDs aller aktuellen Warnungen merken (letzte 8 Zeichen, passt in 255 Zeichen)
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.wetter_konsens_gemeldet
+        data:
+          value: >
+            {% set ns = namespace(k=[]) %}
+            {% for a in alle if a.alert_id is defined %}{% set ns.k = ns.k + [a.alert_id[-8:]] %}{% endfor %}
+            {{ (ns.k | join(','))[:255] }}
