@@ -2,8 +2,8 @@
 # Ablage: /config/packages/wetter_konsens.yaml  (in configuration.yaml muss stehen:
 #   homeassistant:
 #     packages: !include_dir_named packages )
-# Danach: DEIN_HANDY unten durch den Namen des Benachrichtigungsdienstes ersetzen
-# (Entwicklerwerkzeuge → Aktionen → "notify.mobile_app_…") und Home Assistant neu starten.
+# Push geht an notify.mobile_app_s24_ultra (bei neuem Handy hier unten ändern)
+# Danach Home Assistant neu starten.
 
 rest:
   # 10 Wettermodelle über Open-Meteo, 3 Tage, Tageswerte
@@ -14,7 +14,7 @@ rest:
     sensor:
       - name: "Wetter-Konsens Rohdaten"
         unique_id: wetter_konsens_rohdaten
-        value_template: "{{ (value_json.daily.time | default([]) | count) > 0 }}"
+        value_template: "{{ ((value_json.daily | default({})).time | default([]) | count) > 0 }}"
         json_attributes:
           - daily
 
@@ -126,7 +126,7 @@ automation:
         {% if a.schnee_cm is number and a.schnee_cm >= 1 %}{% set m = m + ['🌨️ Schnee: ' ~ a.schnee_cm ~ ' cm'] %}{% endif %}
         {{ m }}
     actions:
-      - action: notify.mobile_app_DEIN_HANDY
+      - action: notify.mobile_app_s24_ultra
         data:
           title: "Wetter morgen ({{ states(s) }} Modelle)"
           message: >-
@@ -161,7 +161,7 @@ automation:
       - repeat:
           for_each: "{{ neu }}"
           sequence:
-            - action: notify.mobile_app_DEIN_HANDY
+            - action: notify.mobile_app_s24_ultra
               data:
                 title: "⚠️ {{ repeat.item.headline_de }}"
                 message: "{{ repeat.item.description_de }}"
