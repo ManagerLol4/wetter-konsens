@@ -45,10 +45,33 @@
 
   // ---------- Wetterkategorien ----------
   // k: clear | partly | cloudy | fog | drizzle | rain | showers | snow | sleet | thunder
-  const ICON = {
-    clear: '☀️', clear_n: '🌙', partly: '⛅', partly_n: '☁️', cloudy: '☁️', fog: '🌫️',
-    drizzle: '🌦️', rain: '🌧️', showers: '🌦️', snow: '🌨️', sleet: '🌨️', thunder: '⛈️',
-  };
+  // Eigene Strich-Symbole (SVG, Farbe per CSS: .wi-sun, .wi-drop, .wi-bolt)
+  const ICON = (() => {
+    const rays = (cx, cy, r1, r2) => [0, 45, 90, 135, 180, 225, 270, 315].map(a => {
+      const c = Math.cos(a * Math.PI / 180), s = Math.sin(a * Math.PI / 180), f = n => +n.toFixed(2);
+      return 'M' + f(cx + c * r1) + ' ' + f(cy + s * r1) + 'L' + f(cx + c * r2) + ' ' + f(cy + s * r2);
+    }).join('');
+    const sun = '<g class="wi-sun"><circle cx="12" cy="12" r="4.2"/><path d="' + rays(12, 12, 6.8, 9.2) + '"/></g>';
+    const sunSmall = '<g class="wi-sun"><circle cx="8.5" cy="8" r="3"/><path d="' + rays(8.5, 8, 4.9, 6.6) + '"/></g>';
+    const moon = '<path class="wi-moon" d="M15.5 4.2a7.8 7.8 0 1 0 4.3 12.3A6.4 6.4 0 0 1 15.5 4.2z"/>';
+    const moonSmall = '<path class="wi-moon" d="M10.2 2.8a5.2 5.2 0 1 0 2.9 8.2 4.3 4.3 0 0 1-2.9-8.2z"/>';
+    const cloudUp = '<path class="wi-cloud" d="M7 15.5h10.2a3.6 3.6 0 0 0 .4-7.18 5.4 5.4 0 0 0-10.3-1A4.1 4.1 0 0 0 7 15.5z"/>';
+    const cloud = '<g transform="translate(0 3)">' + cloudUp + '</g>';
+    const cloudBack = '<g transform="translate(2.2 3.4) scale(.84)">' + '<path class="wi-cloud wi-fill" d="M7 15.5h10.2a3.6 3.6 0 0 0 .4-7.18 5.4 5.4 0 0 0-10.3-1A4.1 4.1 0 0 0 7 15.5z"/></g>';
+    const drops = '<path class="wi-drop" d="M8.6 18.2l-1 2.6M12.6 18.2l-1 2.6M16.6 18.2l-1 2.6"/>';
+    const drizzle = '<path class="wi-drop" d="M8.4 19h.01M12.4 20.4h.01M16.4 19h.01"/>';
+    const flakes = '<path class="wi-snow" d="M8.5 18.4v2.6M7.2 19.7h2.6M15.5 18.4v2.6M14.2 19.7h2.6M12 20.2v.01"/>';
+    const sleet = '<path class="wi-drop" d="M9 18.2l-1 2.6"/><path class="wi-snow" d="M14.8 18.5v2.4M13.6 19.7h2.4"/>';
+    const bolt = '<path class="wi-bolt" d="M12.8 15.6l-2.2 3.4h2.6l-1.6 3"/>';
+    const fog = '<path class="wi-cloud" d="M4.5 14.5h15M6.5 17.5h11M8.5 20.5h7"/><path class="wi-cloud" d="M7.8 11.5a4.6 4.6 0 0 1 8.7-1.5 3 3 0 0 1 2 1.5"/>';
+    const svg = b => '<svg class="wi" viewBox="0 0 24 24" aria-hidden="true">' + b + '</svg>';
+    return {
+      clear: svg(sun), clear_n: svg(moon), partly: svg(sunSmall + cloudBack), partly_n: svg(moonSmall + cloudBack),
+      cloudy: svg(cloud), fog: svg(fog), drizzle: svg(cloudUp + drizzle), rain: svg(cloudUp + drops),
+      showers: svg('<g transform="translate(0 -2)">' + sunSmall + '</g>' + cloudUp + drops), snow: svg(cloudUp + flakes),
+      sleet: svg(cloudUp + sleet), thunder: svg(cloudUp + bolt + '<path class="wi-drop" d="M8 18.2l-1 2.6M17 18.2l-1 2.6"/>'),
+    };
+  })();
   const LABEL = {
     clear: 'Klar', partly: 'Wechselnd bewölkt', cloudy: 'Bedeckt', fog: 'Nebel', drizzle: 'Nieselregen',
     rain: 'Regen', showers: 'Schauer', snow: 'Schnee', sleet: 'Schneeregen', thunder: 'Gewitter',
@@ -360,7 +383,7 @@
 
   function iconFor(k, night) {
     if (night && (k === 'clear' || k === 'partly')) return ICON[k + '_n'];
-    return ICON[k] || '❔';
+    return ICON[k] || ICON.cloudy;
   }
 
   // ---------- Ereignisse & Warnungen ----------

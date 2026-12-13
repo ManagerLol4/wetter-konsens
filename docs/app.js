@@ -7,16 +7,23 @@
   const S = { locs: [], settings: {}, active: null, data: {}, openDay: null, loading: {}, view: 'weather' };
   let swReg = null, mapReady = false;
 
-  // Hintergrund je nach Wetterlage
-  const SKY = {
-    clear: ['#2b7fd9', '#5bb8f0'], clear_n: ['#0d1b3d', '#23407a'], partly: ['#3c79c2', '#7aa9d6'], partly_n: ['#142449', '#34507e'],
-    cloudy: ['#4a5a74', '#6e7f99'], fog: ['#56627a', '#8590a3'], drizzle: ['#3b5378', '#5f7899'], rain: ['#2d4266', '#4c6488'],
-    showers: ['#33507c', '#5b7ca6'], snow: ['#5f7da3', '#a4b9d1'], sleet: ['#4f6788', '#8399b5'], thunder: ['#2c2550', '#57477e'],
-  };
-  function sky(k, night) {
-    const c = SKY[(k === 'clear' || k === 'partly') && night ? k + '_n' : k] || SKY.cloudy;
-    return 'linear-gradient(165deg,' + c[1] + ' 0%,' + c[0] + ' 100%)';
+  // Temperaturskala wie auf Wetterkarten: kalt violett/blau, mild grün, warm gelb/orange, heiß rot
+  const TRAMP = [[-15, '#7048e8'], [-5, '#4c6ef5'], [0, '#339af0'], [6, '#22b8cf'], [12, '#40c057'], [18, '#fab005'], [24, '#fd7e14'], [30, '#e8590c'], [36, '#c92a2a']];
+  function tcol(t) {
+    if (t <= TRAMP[0][0]) return TRAMP[0][1];
+    for (let i = 1; i < TRAMP.length; i++) if (t <= TRAMP[i][0]) {
+      const [t0, c0] = TRAMP[i - 1], [t1, c1] = TRAMP[i], f = (t - t0) / (t1 - t0);
+      const h = (c, o) => parseInt(c.slice(o, o + 2), 16);
+      return 'rgb(' + [1, 3, 5].map(o => Math.round(h(c0, o) + (h(c1, o) - h(c0, o)) * f)).join(',') + ')';
+    }
+    return TRAMP[TRAMP.length - 1][1];
   }
+  const PIN = '<svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>';
+  const REFRESH = '<svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3 M19.5 4.5v4.2h-4.2"/></svg>';
+  const CLOSE = '<svg class="ui" viewBox="0 0 24 24" aria-hidden="true" style="width:18px;height:18px"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  const cap = s => s.replace(/^./, c => c.toUpperCase());
+  // Titel ohne Emoji-Präfix (das bleibt nur in den Push-Nachrichten) und ohne Ortsangabe
+  const evTitle = e => e.title.replace(/ – [^–]+$/, '').replace(/^[\p{Extended_Pictographic}\uFE0F\u200D]+\s*/u, '');
   const locName = l => l.gps ? (l.place || 'Mein Standort') : l.name;
 
   // ---------- Start ----------
@@ -128,7 +135,7 @@
       WKMap.setOptions({ euOnly: !!S.settings.mapEuOnly });
       WKMap.init($('#mapWrap'), center, S.locs.map(l => ({ name: locName(l), lat: l.lat, lon: l.lon })), !!loc);
       mapReady = true;
-    } catch (e) { $('#mapWrap').innerHTML = '<div class="empty"><div class="big">🗺️</div>Karten konnten nicht geladen werden (offline?).</div>'; }
+    } catch (e) { $('#mapWrap').innerHTML = '<div class="empty" style="color:#c9d1d8"><b style="color:#fff">Karten nicht geladen</b>Die Kartenbibliothek ist nicht erreichbar. Prüfe die Internetverbindung und öffne die Karten erneut.</div>'; }
   }
 
   // ---------- Wetter ----------
@@ -148,34 +155,67 @@
     if (!loc) { v.innerHTML = ''; return; }
     const data = S.data[loc.id];
     if (!data) {
-      v.innerHTML = '<div class="hero" style="background:' + sky('cloudy') + '"><div class="place">' + esc(locName(loc)) + '</div><div class="empty" style="padding:50px 0;color:#fff"><span class="spin">↻</span> Frage ' + WK.SOURCES.length + ' Wetterquellen ab …</div></div>';
+      v.innerHTML = '<div class="hero"><div class="hero-top"><div class="place">' + (loc.gps ? PIN : '') + esc(locName(loc)) + '</div></div><div class="loading"><span class="spin">' + REFRESH + '</span>Frage ' + WK.SOURCES.length + ' Wetterquellen ab …</div></div>';
       return;
     }
     const cons = WK.consensus(data);
     const evs = WK.events({ ...loc, name: locName(loc) }, data, cons, S.settings);
     v.innerHTML = heroHtml(loc, data, cons) + '<div class="wrap">' + warnStrip(evs) + hoursHtml(cons) + todayHtml(cons) + daysHtml(cons) + sourcesHtml(data) +
-      '</div><div class="foot">Daten: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0) · <a href="https://api.met.no" target="_blank" rel="noopener">MET Norway</a> · <a href="https://brightsky.dev" target="_blank" rel="noopener">Bright Sky</a> / DWD</div>';
+      '</div><div class="foot">Daten von <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0), <a href="https://api.met.no" target="_blank" rel="noopener">MET Norway</a> und dem DWD über <a href="https://brightsky.dev" target="_blank" rel="noopener">Bright Sky</a></div>';
   }
 
   function heroHtml(loc, data, cons) {
     const h = cons.now, today = cons.daily[0];
-    if (!h) return '<div class="hero" style="background:' + sky('cloudy') + '"><div class="place">' + esc(locName(loc)) + '</div><p>Keine aktuellen Daten.</p></div>';
+    const top = '<div class="hero-top"><div class="place">' + (loc.gps ? PIN : '') + esc(locName(loc)) + '</div><button class="refresh" id="btnRefresh" aria-label="Aktualisieren">' + (S.loading[loc.id] ? '<span class="spin">' + REFRESH + '</span>' : REFRESH) + '</button></div>';
+    if (!h) return '<div class="hero">' + top + '<p class="muted">Für diesen Ort liegen gerade keine aktuellen Werte vor.</p></div>';
     let line;
     const nextRain = cons.hourly.slice(1, 12).find(x => x.pp >= 50);
     if (h.pp >= 50) {
       const dry = cons.hourly.slice(1, 24).find(x => x.pp < 30);
-      line = '🌧️ Niederschlag jetzt' + (dry ? ' · trocken ab ca. ' + hh(dry.ts, data.offset) + ' Uhr' : '');
-    } else if (nextRain) line = '☔ Regen ab ca. ' + hh(nextRain.ts, data.offset) + ' Uhr · ' + nextRain.pp + ' % der Modelle';
-    else line = '☂️ Die nächsten 12 Stunden bleibt es trocken';
+      line = 'Es regnet gerade' + (dry ? ', trocken ab etwa ' + hh(dry.ts, data.offset) + ' Uhr.' : '.');
+    } else if (nextRain) line = 'Regen ab etwa ' + hh(nextRain.ts, data.offset) + ' Uhr, ' + nextRain.pp + ' % der Modelle sind sich einig.';
+    else line = 'Die nächsten 12 Stunden bleibt es trocken.';
     const age = Math.round((Date.now() - data.fetched) / 60e3);
-    return '<div class="hero" style="background:' + sky(h.k, h.night) + '">' +
-      '<div class="hero-top"><div class="place">' + (loc.gps ? '📍 ' : '') + esc(locName(loc)) + '</div><button class="refresh" id="btnRefresh" aria-label="Aktualisieren">' + (S.loading[loc.id] ? '<span class="spin">↻</span>' : '↻') + '</button></div>' +
-      '<div class="hero-main"><div><div class="temp">' + fmt(h.T.mean) + '<sup>°</sup></div><div class="cond">' + WK.LABEL[h.k] + '</div>' +
-      (today ? '<div class="hl">H ' + fmt(today.Tx.mean) + '° · T ' + fmt(today.Tn.mean) + '°</div>' : '') + '</div>' +
-      '<div class="hero-ico">' + WK.iconFor(h.k, h.night) + '</div></div>' +
-      '<div class="hero-line">' + esc(line) + '</div>' +
-      '<div class="pills"><span class="pill"><b>' + h.n + '</b> Quellen</span><span class="pill">Spanne <b>' + fmt(h.T.min) + '–' + fmt(h.T.max) + '°</b></span>' +
-      '<span class="pill">' + (age < 1 ? 'gerade aktualisiert' : 'vor ' + age + ' Min.') + '</span></div></div>';
+    return '<div class="hero">' + top +
+      '<div class="hero-main"><div class="temp">' + fmt(h.T.mean) + '<sup>°</sup></div>' +
+      '<div class="hero-side">' + WK.iconFor(h.k, h.night) + '<div class="cond">' + WK.LABEL[h.k] + '</div>' +
+      (today ? '<div class="hl">Heute ' + fmt(today.Tn.mean) + '° bis ' + fmt(today.Tx.mean) + '°</div>' : '') + '</div></div>' +
+      '<p class="hero-line">' + esc(line) + '</p>' +
+      '<div class="hero-meta"><b>' + h.n + ' Quellen</b> sagen gerade ' + fmt(h.T.min) + '° bis ' + fmt(h.T.max) + '°, ' + (age < 1 ? 'eben aktualisiert' : 'Stand vor ' + age + ' Min.') + '</div>' +
+      plumeHtml(cons) + '</div>';
+  }
+
+  // Modellfächer: Spanne aller Modelle (Band), Mittel (Linie, Farbe nach Temperatur), Regenmenge (Balken) für 36 Std.
+  function plumeHtml(cons) {
+    const H = cons.hourly.slice(0, 37).filter(p => p.T);
+    if (H.length < 6) return '';
+    const W = 360, top = 18, ch = 96, rh = 22, Hh = top + ch + rh + 18;
+    let lo = Math.min(...H.map(p => p.T.min)), hi = Math.max(...H.map(p => p.T.max));
+    if (hi - lo < 6) { const m = (hi + lo) / 2; lo = m - 3; hi = m + 3; }
+    const x = i => (i / (H.length - 1) * W).toFixed(1), y = t => (top + (hi - t) / (hi - lo) * ch).toFixed(1);
+    const up = H.map((p, i) => x(i) + ',' + y(p.T.max)).join(' '), dn = H.map((p, i) => x(i) + ',' + y(p.T.min)).reverse().join(' ');
+    const mean = 'M' + H.map((p, i) => x(i) + ' ' + y(p.T.mean)).join('L');
+    // Verlauf senkrecht entlang der Temperaturachse
+    const stops = [0, .25, .5, .75, 1].map(f => '<stop offset="' + f + '" stop-color="' + tcol(hi - f * (hi - lo)) + '"/>').join('');
+    const maxP = Math.max(2, ...H.map(p => p.P ? p.P.mean : 0)), bw = W / (H.length - 1) * .6, by = top + ch + rh + 4;
+    const bars = H.map((p, i) => { const v = p.P ? p.P.mean : 0; if (v < 0.1) return ''; const bh = Math.max(1.5, v / maxP * rh);
+      return '<rect class="rbar" x="' + (x(i) - bw / 2).toFixed(1) + '" y="' + (by - bh).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" opacity="' + (0.35 + p.pp / 155).toFixed(2) + '"/>'; }).join('');
+    let ticks = '';
+    H.forEach((p, i) => {
+      const t = hh(p.ts, cons.offset);
+      if (i === 0) ticks += '<text x="0" y="' + (Hh - 2) + '">jetzt</text>';
+      else if (t === '00:00') ticks += '<line class="grid" x1="' + x(i) + '" x2="' + x(i) + '" y1="' + top + '" y2="' + by + '"/>' + (i < 4 ? '' : '<text x="' + x(i) + '" y="' + (Hh - 2) + '" text-anchor="middle">' + esc(cap(WK.dayName(WK.dayKey(p.ts, cons.offset), WK.dayKey(H[0].ts, cons.offset)))) + '</text>');
+      else if (+t.slice(0, 2) % 6 === 0 && i > 2 && i < H.length - 2) ticks += '<text x="' + x(i) + '" y="' + (Hh - 2) + '" text-anchor="middle">' + t.slice(0, 2) + '</text>';
+    });
+    const iMax = H.reduce((a, p, i) => p.T.mean > H[a].T.mean ? i : a, 0), iMin = H.reduce((a, p, i) => p.T.mean < H[a].T.mean ? i : a, 0);
+    const anchor = i => i < 3 ? 'start' : i > H.length - 4 ? 'end' : 'middle';
+    const ext = (i, above) => '<text class="ext" x="' + x(i) + '" y="' + (+y(H[i].T[above ? 'max' : 'min']) + (above ? -6 : 16)).toFixed(1) + '" text-anchor="' + anchor(i) + '">' + fmt(H[i].T.mean) + '°</text>';
+    return '<div class="plume"><svg viewBox="0 0 ' + W + ' ' + Hh + '" role="img" aria-label="Temperaturverlauf der nächsten 36 Stunden, von ' + fmt(H[iMin].T.mean) + ' bis ' + fmt(H[iMax].T.mean) + ' Grad">' +
+      '<defs><linearGradient id="tg" gradientUnits="userSpaceOnUse" x1="0" y1="' + top + '" x2="0" y2="' + (top + ch) + '">' + stops + '</linearGradient></defs>' +
+      '<line class="grid" x1="0" x2="' + W + '" y1="' + by + '" y2="' + by + '"/>' + ticks +
+      '<polygon class="band" points="' + up + ' ' + dn + '"/><path class="mean" stroke="url(#tg)" d="' + mean + '"/>' + bars +
+      ext(iMax, true) + (iMin !== iMax ? ext(iMin, false) : '') + '</svg>' +
+      '<div class="plume-key"><span><i class="k-band"></i>Spanne der Modelle</span><span><i class="k-mean"></i>Mittel</span><span><i class="k-rain"></i>Regen</span></div></div>';
   }
   function hh(ts, off) { return new Date((ts + off) * 1000).toISOString().slice(11, 16); }
 
@@ -183,7 +223,7 @@
     if (!evs.length) return '';
     const order = { severe: 0, warn: 1, info: 2 };
     return '<div class="warn-strip">' + evs.sort((a, b) => order[a.level] - order[b.level]).map(e =>
-      '<button class="wchip ' + e.level + '" data-go="alerts"><span>' + esc(e.title.replace(/ – [^–]+$/, '')) + '</span></button>').join('') + '</div>';
+      '<button class="wchip ' + e.level + '" data-go="alerts"><span>' + esc(evTitle(e)) + '</span></button>').join('') + '</div>';
   }
 
   function hoursHtml(cons) {
@@ -196,13 +236,13 @@
       const pm = p.P ? p.P.mean : 0;
       return '<div class="hr' + (i === 0 ? ' now' : '') + (t === '00:00' ? ' day0' : '') + (S.openHour === p.ts ? ' sel' : '') + '" data-hour="' + p.ts + '"><span class="t">' + label + '</span><span class="ic">' + WK.iconFor(p.k, p.night) + '</span>' +
         '<span class="v">' + fmt(p.T.mean) + '°</span><span class="sp">' + fmt(p.T.min) + '–' + fmt(p.T.max) + '</span>' +
-        '<span class="rainbar"><i style="height:' + (pm > 0.05 ? Math.max(8, pm / maxP * 100) : 0) + '%;opacity:' + (0.4 + p.pp / 170) + '"></i></span>' +
+        '<span class="rainbar"><i style="height:' + (pm > 0.05 ? Math.max(8, pm / maxP * 100) : 0) + '%;opacity:' + (0.35 + p.pp / 155).toFixed(2) + '"></i></span>' +
         '<span class="pp">' + (p.pp >= 20 ? p.pp + '%' : '') + '</span></div>';
     }).join('');
     if (S.openHour != null && !H.some(p => p.ts === S.openHour)) S.openHour = null;
     S.cons = cons;
-    return '<div class="card"><div class="card-h"><h2>Stündlich</h2><span>Uhrzeit antippen für Details</span></div><div class="hours">' + cells + '</div>' +
-      '<div id="hourDetail">' + (S.openHour != null ? hourDetailHtml(cons, S.openHour) : '') + '</div></div>';
+    return '<section class="sec"><div class="sec-h"><h2>Stündlich</h2><span>Antippen für Details</span></div><div class="hours">' + cells + '</div>' +
+      '<div id="hourDetail">' + (S.openHour != null ? hourDetailHtml(cons, S.openHour) : '') + '</div></section>';
   }
 
   // ---------- Details zu einer Stunde ----------
@@ -217,21 +257,21 @@
     if (i < 0) return '';
     const p = H[i], off = cons.offset;
     const day = WK.dayName(WK.dayKey(p.ts, off), WK.dayKey(H[0].ts, off)).replace(/^./, c => c.toUpperCase());
-    const title = (i === 0 ? 'Jetzt' : day + ', ' + hh(p.ts, off) + ' Uhr') + ' · ' + WK.LABEL[p.k];
+    const title = (i === 0 ? 'Jetzt' : day + ', ' + hh(p.ts, off) + ' Uhr') + ', ' + WK.LABEL[p.k];
     const stat = (k, v, s, meter, col) => '<div class="stat"><div class="k">' + k + '</div><div class="v">' + v + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') +
       (meter != null ? '<div class="meter"><i style="width:' + Math.max(0, Math.min(100, meter)) + '%;background:' + col + '"></i></div>' : '') + '</div>';
     const pm = p.P ? p.P.mean : 0;
     const sum = H.slice(i === 0 ? 0 : 1, i + 1).reduce((a, h) => a + (h.P ? h.P.mean : 0), 0);
     const arrow = p.D != null ? ' <span class="wdir" style="transform:rotate(' + Math.round(p.D + 180) + 'deg)">↑</span>' : '';
-    let h = '<div class="hdet"><div class="hdet-h">' + WK.iconFor(p.k, p.night) + ' <b>' + esc(title) + '</b><span class="muted"> · ' + p.n + ' Quellen</span></div><div class="stats">';
+    let h = '<div class="hdet"><div class="hdet-h">' + WK.iconFor(p.k, p.night) + '<b>' + esc(title) + '</b><span class="muted">' + p.n + ' Quellen</span></div><div class="stats">';
     h += stat('Temperatur', fmt(p.T.mean, 1) + '°', (p.A ? 'gefühlt ' + fmt(p.A.mean) + '° · ' : '') + 'Spanne ' + fmt(p.T.min) + '–' + fmt(p.T.max) + '°');
     h += stat('Regen in dieser Stunde', pm >= 0.05 ? fmt(pm, 1) + ' mm' : 'trocken',
       rainName(pm) + (p.P && p.P.max >= 0.1 ? ' · Spanne ' + fmt(p.P.min, 1) + '–' + fmt(p.P.max, 1) + ' mm' : '') + '<br>' + p.pp + ' % der Modelle erwarten Regen', p.pp, 'var(--rain)');
     h += stat('Wind', p.W ? fmt(p.W.mean) + ' km/h' + arrow : '–',
-      p.W ? windName(p.W.mean) + (p.D != null ? ' aus ' + (DIRNAME[dirOf(p.D)] || dirOf(p.D)) : '') + '<br>Spanne ' + fmt(p.W.min) + '–' + fmt(p.W.max) + ' km/h' : '', p.W ? p.W.mean / 0.8 : null, '#6cb6ff');
-    h += stat('Böen', p.G ? 'bis ' + fmt(p.G.mean) + ' km/h' : '–', p.G ? windName(p.G.mean) + '<br>max. ' + fmt(p.G.max) + ' km/h in einzelnen Modellen' : '', p.G ? p.G.mean / 1.2 : null, '#b48cff');
-    h += stat('Bewölkung', p.C ? fmt(p.C.mean) + ' %' : '–', p.C ? 'Spanne ' + fmt(p.C.min) + '–' + fmt(p.C.max) + ' %' : '', p.C ? p.C.mean : null, '#9aa4b5');
-    h += stat('Luftfeuchte', p.RH ? fmt(p.RH.mean) + ' %' : '–', p.RH ? 'Spanne ' + fmt(p.RH.min) + '–' + fmt(p.RH.max) + ' %' : '', p.RH ? p.RH.mean : null, '#5fd2c8');
+      p.W ? windName(p.W.mean) + (p.D != null ? ' aus ' + (DIRNAME[dirOf(p.D)] || dirOf(p.D)) : '') + '<br>Spanne ' + fmt(p.W.min) + '–' + fmt(p.W.max) + ' km/h' : '', p.W ? p.W.mean / 0.8 : null, 'var(--ink)');
+    h += stat('Böen', p.G ? 'bis ' + fmt(p.G.mean) + ' km/h' : '–', p.G ? windName(p.G.mean) + '<br>max. ' + fmt(p.G.max) + ' km/h in einzelnen Modellen' : '', p.G ? p.G.mean / 1.2 : null, 'var(--ink)');
+    h += stat('Bewölkung', p.C ? fmt(p.C.mean) + ' %' : '–', p.C ? 'Spanne ' + fmt(p.C.min) + '–' + fmt(p.C.max) + ' %' : '', p.C ? p.C.mean : null, 'var(--muted)');
+    h += stat('Luftfeuchte', p.RH ? fmt(p.RH.mean) + ' %' : '–', p.RH ? 'Spanne ' + fmt(p.RH.min) + '–' + fmt(p.RH.max) + ' %' : '', p.RH ? p.RH.mean : null, 'var(--muted)');
     if (p.Sn && p.Sn.max >= 0.1) h += stat('Neuschnee', fmt(p.Sn.mean, 1) + ' cm', 'bis ' + fmt(p.Sn.max, 1) + ' cm in einzelnen Modellen');
     if (p.th >= 10) h += stat('Gewitter', p.th + ' %', 'der Modelle sehen Gewitter', p.th, 'var(--severe)');
     h += '</div>';
@@ -254,12 +294,12 @@
     const agreeCol = d.agree === 'hoch' ? 'var(--ok)' : d.agree === 'mittel' ? 'var(--warn)' : 'var(--severe)';
     const stat = (k, v, s, meter, col) => '<div class="stat"><div class="k">' + k + '</div><div class="v">' + v + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') +
       (meter != null ? '<div class="meter"><i style="width:' + meter + '%;background:' + col + '"></i></div>' : '') + '</div>';
-    return '<div class="card"><div class="card-h"><h2>Heute</h2><span>' + d.n + ' Quellen</span></div><div class="stats">' +
+    return '<section class="sec"><div class="sec-h"><h2>Heute</h2><span>' + d.n + ' Quellen</span></div><div class="stats">' +
       stat('Einigkeit der Modelle', d.agree.charAt(0).toUpperCase() + d.agree.slice(1), 'Temperatur ± ' + fmt(d.spread, 1) + ' °C', agreeVal, agreeCol) +
       stat('Regenrisiko', d.pp + ' %', d.P ? '⌀ ' + fmt(d.P.mean, 1) + ' mm (' + fmt(d.P.min, 1) + '–' + fmt(d.P.max, 1) + ')' : '', d.pp, 'var(--rain)') +
-      stat('Windböen', d.G ? fmt(d.G.mean) + ' km/h' : '–', d.G ? 'bis ' + fmt(d.G.max) + ' km/h in einzelnen Modellen' : '', d.G ? Math.min(100, d.G.mean / 1.2) : null, '#b48cff') +
+      stat('Windböen', d.G ? fmt(d.G.mean) + ' km/h' : '–', d.G ? 'bis ' + fmt(d.G.max) + ' km/h in einzelnen Modellen' : '', d.G ? Math.min(100, d.G.mean / 1.2) : null, 'var(--ink)') +
       stat('Höchst / Tiefst', fmt(d.Tx.mean) + '° / ' + fmt(d.Tn.mean) + '°', 'Spanne ' + fmt(d.Tn.min) + '° bis ' + fmt(d.Tx.max) + '°') +
-      '</div></div>';
+      '</div></section>';
   }
 
   function daysHtml(cons) {
@@ -268,22 +308,21 @@
     const lo = Math.min(...D.map(d => d.Tn.min)), hi = Math.max(...D.map(d => d.Tx.max)), rng = Math.max(1, hi - lo);
     const pct = t => ((t - lo) / rng * 100).toFixed(1) + '%';
     const today = D[0].date;
-    const col = t => t <= 0 ? '#7cc8ff' : t < 10 ? '#7fdcb6' : t < 20 ? '#ffd166' : '#ff8a57';
-    let s = '<div class="card"><div class="card-h"><h2>14 Tage</h2><span>Tippen für alle Modelle</span></div>';
+    let s = '<section class="sec"><div class="sec-h"><h2>14 Tage</h2><span>Tag antippen für alle Modelle</span></div>';
     for (const d of D) {
       const name = WK.dayName(d.date, today).replace(/^./, c => c.toUpperCase());
       const dotc = d.agree === 'hoch' ? 'var(--ok)' : d.agree === 'mittel' ? 'var(--warn)' : 'var(--severe)';
-      s += '<div class="day" data-day="' + d.date + '"><div class="wd">' + name + '<span class="agree" style="background:' + dotc + '" title="Einigkeit ' + d.agree + '"></span><small>' + d.date.slice(8) + '.' + d.date.slice(5, 7) + '.</small></div>' +
+      s += '<div class="day" data-day="' + d.date + '"><div class="wd">' + name + '<span class="agree ' + d.agree + '" style="background:' + (d.agree === 'mittel' ? 'transparent' : dotc) + '" title="Einigkeit ' + d.agree + '"></span><small>' + d.date.slice(8) + '.' + d.date.slice(5, 7) + '.</small></div>' +
         '<div class="ic">' + WK.iconFor(d.k) + '</div>' +
         '<div class="pp">' + (d.pp >= 20 ? d.pp + '%<small>' + fmt(d.P ? d.P.mean : 0, 1) + ' mm</small>' : '') + '</div>' +
         '<div class="range"><span class="lo">' + fmt(d.Tn.mean) + '°</span><div class="bar">' +
         '<div class="spread" style="left:' + pct(d.Tn.min) + ';right:calc(100% - ' + pct(d.Tx.max) + ')"></div>' +
-        '<div class="core" style="left:' + pct(d.Tn.mean) + ';right:calc(100% - ' + pct(d.Tx.mean) + ');background:linear-gradient(90deg,' + col(d.Tn.mean) + ',' + col(d.Tx.mean) + ')"></div>' +
+        '<div class="core" style="left:' + pct(d.Tn.mean) + ';right:calc(100% - ' + pct(d.Tx.mean) + ');background:linear-gradient(90deg,' + tcol(d.Tn.mean) + ',' + tcol(d.Tx.mean) + ')"></div>' +
         '</div><span class="hi">' + fmt(d.Tx.mean) + '°</span></div>';
       if (S.openDay === d.date) s += detailHtml(d);
       s += '</div>';
     }
-    return s + '<p class="muted" style="margin:10px 2px 0">Heller Balken = Spanne aller Modelle · Punkt = Einigkeit (grün hoch · gelb mittel · rot gering)</p></div>';
+    return s + '<p class="legend-note"><span><i style="width:22px;height:8px;background:var(--band)"></i>Spanne aller Modelle</span><span>Einigkeit:</span><span><i class="agree" style="background:var(--ok);margin:0 4px 0 0"></i>hoch</span><span><i class="agree mittel" style="margin:0 4px 0 0"></i>mittel</span><span><i class="agree" style="background:var(--severe);margin:0 4px 0 0"></i>gering</span></p></section>';
   }
 
   function detailHtml(d) {
@@ -292,8 +331,8 @@
       const n = name(r.id);
       return '<tr><td>' + esc(n.name) + '<span class="org">' + esc(n.org) + '</span></td><td>' + WK.iconFor(r.k) + '</td><td class="n">' + fmt(r.tmin) + '°</td><td class="n">' + fmt(r.tmax) + '°</td><td class="n">' + fmt(r.p, 1) + '</td><td class="n">' + fmt(r.g) + '</td></tr>';
     }).join('');
-    return '<div class="detail"><div style="margin-bottom:8px">' + WK.LABEL[d.k] + ' · ' + d.n + ' Quellen · Einigkeit <b>' + d.agree + '</b>' +
-      (d.S && d.S.mean >= 0.5 ? ' · Schnee ⌀ ' + fmt(d.S.mean, 1) + ' cm' : '') + '</div>' +
+    return '<div class="detail"><div style="margin-bottom:8px">' + WK.LABEL[d.k] + ', ' + d.n + ' Quellen, Einigkeit <b>' + d.agree + '</b>' +
+      (d.S && d.S.mean >= 0.5 ? ', Schnee im Mittel ' + fmt(d.S.mean, 1) + ' cm' : '') + '</div>' +
       '<table><tr><th>Modell</th><th></th><th class="n">Min</th><th class="n">Max</th><th class="n">mm</th><th class="n">Böen</th></tr>' + rows +
       '<tr class="sum"><td>Durchschnitt</td><td>' + WK.iconFor(d.k) + '</td><td class="n">' + fmt(d.Tn.mean, 1) + '°</td><td class="n">' + fmt(d.Tx.mean, 1) + '°</td><td class="n">' + fmt(d.P && d.P.mean, 1) + '</td><td class="n">' + fmt(d.G && d.G.mean) + '</td></tr></table></div>';
   }
@@ -302,12 +341,12 @@
     const st = data.status || {};
     const rows = WK.SOURCES.filter(s => !(S.settings.disabled || []).includes(s.id)).map(s => {
       const v = st[s.id] || '–';
-      return '<div class="r"><span>' + esc(s.name) + ' <span class="muted">· ' + esc(s.org) + '</span></span><span class="' + (v === 'ok' ? 'ok' : 'na') + '">' + (v === 'ok' ? '✓' : esc(v)) + '</span></div>';
+      return '<div class="r"><span>' + esc(s.name) + ' <span class="muted">' + esc(s.org) + '</span></span><span class="' + (v === 'ok' ? 'ok' : 'na') + '">' + (v === 'ok' ? '✓' : esc(v)) + '</span></div>';
     }).join('');
     const ok = Object.values(st).filter(v => v === 'ok').length;
-    return '<details class="card srcs"><summary style="cursor:pointer"><b>' + ok + ' Quellen</b> <span class="muted">liefern Daten für diesen Ort</span></summary><div style="margin-top:10px">' + rows +
-      '<div class="r"><span>Amtliche Warnungen <span class="muted">· DWD</span></span><span class="' + (st.dwd ? 'na' : 'ok') + '">' + (st.dwd ? esc(st.dwd) : '✓') + '</span></div>' +
-      '<div class="r"><span>NINA <span class="muted">· Bevölkerungsschutz</span></span><span class="' + (st.nina === 'ok' ? 'ok' : 'na') + '">' + (st.nina === 'ok' ? '✓' : esc(st.nina || '–')) + '</span></div></div>' +
+    return '<details class="sec srcs"><summary><b>' + ok + ' Quellen</b> liefern Daten für diesen Ort</summary><div style="margin-top:10px">' + rows +
+      '<div class="r"><span>Amtliche Warnungen <span class="muted">DWD</span></span><span class="' + (st.dwd ? 'na' : 'ok') + '">' + (st.dwd ? esc(st.dwd) : '✓') + '</span></div>' +
+      '<div class="r"><span>NINA <span class="muted">Bevölkerungsschutz</span></span><span class="' + (st.nina === 'ok' ? 'ok' : 'na') + '">' + (st.nina === 'ok' ? '✓' : esc(st.nina || '–')) + '</span></div></div>' +
       '<p class="muted">Regionale Modelle (HARMONIE, ICON-CH2, MET Nordic …) rechnen nur für ihr Gebiet und wenige Tage voraus. Lange Vorhersagen beruhen daher auf weniger Quellen.</p></details>';
   }
 
@@ -320,10 +359,10 @@
       const evs = curEvents(l).sort((a, b) => order[a.level] - order[b.level]);
       if (!evs.length) continue;
       any = true;
-      h += '<h3 class="muted" style="margin:22px 4px 0;font-size:13px;text-transform:uppercase;letter-spacing:.05em">' + esc(locName(l)) + '</h3>';
-      h += evs.map(e => '<div class="alert ' + e.level + '"><span class="src">' + e.source + '</span><div class="t">' + esc(e.title.replace(/ – [^–]+$/, '')) + '</div><div class="b">' + esc(e.body) + '</div></div>').join('');
+      h += '<h2 class="grp">' + esc(locName(l)) + '</h2>';
+      h += evs.map(e => '<div class="alert ' + e.level + '"><span class="src">' + e.source + '</span><div class="t">' + esc(evTitle(e)) + '</div><div class="b">' + esc(e.body) + '</div></div>').join('');
     }
-    if (!any) h += '<div class="empty"><div class="big">✅</div>Derzeit keine Warnungen oder besonderen Ereignisse.</div>';
+    if (!any) h += '<div class="empty" style="padding:40px 0"><b>Keine Warnungen</b>Für deine Orte liegt gerade nichts vor. Neue Warnungen erscheinen hier und als Benachrichtigung.</div>';
     $('#view-alerts').innerHTML = h + '</div>';
   }
 
@@ -332,16 +371,16 @@
     const v = $('#view-places');
     if (!v.querySelector('.search')) {
       v.innerHTML = '<div class="ph"><h1>Orte</h1><p>Suche einen Ort oder nutze deinen Standort</p></div><div class="wrap">' +
-        '<input class="search" id="search" placeholder="🔎  Stadt oder Ort suchen …" autocomplete="off"><div id="results"></div>' +
-        '<div class="res"><span>📍 Aktueller Standort<span class="sub">wird bei jedem Öffnen neu bestimmt</span></span><button class="btn sec" id="btnGps">Hinzufügen</button></div>' +
+        '<input class="search" id="search" type="search" placeholder="Stadt oder Ort suchen" aria-label="Ort suchen" autocomplete="off"><div id="results"></div>' +
+        '<div class="res"><span>Aktueller Standort<span class="sub">wird bei jedem Öffnen neu bestimmt</span></span><button class="btn sec" id="btnGps">Hinzufügen</button></div>' +
         '<div id="loclist"></div></div>';
     }
     $('#loclist').innerHTML = S.locs.map(l => {
       const d = S.data[l.id], c = d && WK.consensus(d), h = c && c.now, td = c && c.daily[0];
-      return '<div class="loc' + (l.id === S.active ? ' act' : '') + '" data-pick="' + l.id + '" style="background:' + (h ? sky(h.k, h.night) : sky('cloudy')) + '">' +
-        '<div><div class="n">' + (l.gps ? '📍 ' : '') + esc(locName(l)) + '</div><div class="s">' + (h ? WK.iconFor(h.k, h.night) + ' ' + WK.LABEL[h.k] : 'lädt …') + '</div>' +
-        (td ? '<div class="s">H ' + fmt(td.Tx.mean) + '° · T ' + fmt(td.Tn.mean) + '°</div>' : '') + '</div>' +
-        '<div class="t">' + (h ? fmt(h.T.mean) + '°' : '') + '</div><button class="x" data-del="' + l.id + '" aria-label="Entfernen">✕</button></div>';
+      return '<div class="loc' + (l.id === S.active ? ' act' : '') + '" data-pick="' + l.id + '">' +
+        '<div><div class="n">' + (l.gps ? PIN : '') + esc(locName(l)) + '</div><div class="s">' + (h ? WK.iconFor(h.k, h.night) + WK.LABEL[h.k] : 'lädt …') +
+        (td ? ', ' + fmt(td.Tn.mean) + '° bis ' + fmt(td.Tx.mean) + '°' : '') + '</div></div>' +
+        '<div class="t">' + (h ? fmt(h.T.mean) + '°' : '') + '</div><button class="x" data-del="' + l.id + '" aria-label="' + esc(locName(l)) + ' entfernen">' + CLOSE + '</button></div>';
     }).join('');
   }
   let searchT = null;
@@ -351,8 +390,8 @@
     try {
       const j = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=8&language=de&name=' + encodeURIComponent(q)).then(r => r.json());
       box._results = j.results || [];
-      box.innerHTML = box._results.map((r, i) => '<div class="res"><span>' + esc(r.name) + '<span class="sub">' + esc([r.admin1, r.country].filter(Boolean).join(', ')) + '</span></span><button class="btn sec" data-add="' + i + '">＋</button></div>').join('') || '<p class="muted">Nichts gefunden.</p>';
-    } catch (e) { box.innerHTML = '<p class="muted">Suche fehlgeschlagen.</p>'; }
+      box.innerHTML = box._results.map((r, i) => '<div class="res"><span>' + esc(r.name) + '<span class="sub">' + esc([r.admin1, r.country].filter(Boolean).join(', ')) + '</span></span><button class="btn sec" data-add="' + i + '">Hinzufügen</button></div>').join('') || '<p class="muted">Kein Ort mit diesem Namen gefunden. Prüfe die Schreibweise.</p>';
+    } catch (e) { box.innerHTML = '<p class="muted">Die Ortssuche ist nicht erreichbar. Prüfe die Internetverbindung.</p>'; }
   }
   async function addLoc(loc) {
     S.locs.push(loc); S.active = loc.id;
@@ -366,11 +405,11 @@
   function renderSettings() {
     const st = S.settings;
     const perm = 'Notification' in window ? Notification.permission : 'unsupported';
-    const permTxt = { granted: 'erlaubt', denied: 'blockiert – in den Android-Einstellungen der App freigeben', default: 'noch nicht erlaubt', unsupported: 'nicht unterstützt' }[perm];
+    const permTxt = { granted: 'erlaubt', denied: 'blockiert, in den Android-Einstellungen der App freigeben', default: 'noch nicht erlaubt', unsupported: 'nicht unterstützt' }[perm];
     const sw = (name, val, label, sub) => '<div class="row"><label for="s_' + name + '">' + label + (sub ? '<span class="sub">' + sub + '</span>' : '') + '</label><label class="switch"><input type="checkbox" id="s_' + name + '" data-set="' + name + '"' + (val ? ' checked' : '') + '><span></span></label></div>';
     const nu = (name, label, unit) => '<div class="row"><label for="s_' + name + '">' + label + '</label><span><input type="number" id="s_' + name + '" data-set="' + name + '" value="' + st[name] + '"> ' + unit + '</span></div>';
     let h = '<div class="ph"><h1>Einstellungen</h1><p>Benachrichtigungen, Schwellen und Wetterquellen</p></div><div class="wrap">';
-    h += '<h3 class="muted" style="margin:18px 4px 0;font-size:12px;text-transform:uppercase;letter-spacing:.05em">Benachrichtigungen</h3><div class="set">';
+    h += '<h2 class="grp">Benachrichtigungen</h2><div class="set">';
     h += '<div class="row"><label>Push-Nachrichten<span class="sub">' + permTxt + '</span></label>' + (perm === 'granted' ? '<button class="btn sec" id="btnTest">Test</button>' : perm === 'default' ? '<button class="btn" id="btnPerm">Erlauben</button>' : '') + '</div>';
     h += sw('notify', st.notify, 'Hinweise senden', 'beim Öffnen und – als installierte App – regelmäßig im Hintergrund');
     h += sw('dwd', st.dwd, 'Amtliche DWD-Warnungen', 'für Orte in Deutschland');
@@ -378,16 +417,16 @@
     h += '<div class="row"><label for="s_dwdMin">DWD ab Stufe</label><select id="s_dwdMin" data-set="dwdMin">' + [['minor', 'Gelb (Wetterwarnung)'], ['moderate', 'Orange (markant)'], ['severe', 'Rot (Unwetter)'], ['extreme', 'Violett (extrem)']].map(o => '<option value="' + o[0] + '"' + (st.dwdMin === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div>';
     h += sw('rainSoon', st.rainSoon, 'Regen in Kürze', 'wenn die Modelle in 1–3 Std. Regen erwarten');
     h += sw('snow', st.snow, 'Schnee') + '</div>';
-    h += '<h3 class="muted" style="margin:18px 4px 0;font-size:12px;text-transform:uppercase;letter-spacing:.05em">Schwellen</h3><div class="set">';
+    h += '<h2 class="grp">Schwellen</h2><div class="set">';
     h += nu('frost', 'Frost ab Tiefstwert ≤', '°C') + nu('heat', 'Hitze ab Höchstwert ≥', '°C') + nu('gust', 'Sturmböen ab', 'km/h') + nu('rainDay', 'Starkregen ab', 'mm/Tag') + nu('thunderShare', 'Gewitter, wenn ≥', '% Modelle') + nu('lookaheadDays', 'Vorausschau', 'Tage') + '</div>';
-    h += '<h3 class="muted" style="margin:18px 4px 0;font-size:12px;text-transform:uppercase;letter-spacing:.05em">Karte</h3><div class="set">';
+    h += '<h2 class="grp">Karte</h2><div class="set">';
     h += sw('mapEuOnly', st.mapEuOnly, 'Prognose nur aus ICON-EU', 'Regenradar ab ca. +2 Std.: einheitliche, kräftige Flächen. Aus = Abstufung und Blässe nach Einigkeit der 6 Modelle') + '</div>';
-    h += '<h3 class="muted" style="margin:18px 4px 0;font-size:12px;text-transform:uppercase;letter-spacing:.05em">Wetterquellen (' + WK.SOURCES.length + ')</h3>';
-    h += '<p class="muted" style="margin:8px 4px 0;font-size:12.5px">Gilt für die Wetter-Ansicht deiner Orte. Die Karte nutzt immer dieselben 6 Modelle.</p><div class="set" style="margin-top:8px">';
+    h += '<h2 class="grp">Wetterquellen (' + WK.SOURCES.length + ')</h2>';
+    h += '<p class="grp-note">Gilt für die Wetter-Ansicht deiner Orte. Die Karte nutzt immer dieselben 6 Modelle.</p><div class="set" style="margin-top:8px">';
     h += WK.SOURCES.map(s => sw('src_' + s.id, !(st.disabled || []).includes(s.id), esc(s.name), esc(s.org))).join('') + '</div>';
     // Kachelmannwetter: nur Links (öffnen die Seiten im Browser), keine Daten in der App
-    const link = (url, label, sub) => '<a class="row" href="' + url + '" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><label style="cursor:pointer">' + label + '<span class="sub">' + sub + '</span></label><span class="muted">↗</span></a>';
-    h += '<h3 class="muted" style="margin:18px 4px 0;font-size:12px;text-transform:uppercase;letter-spacing:.05em">Kachelmannwetter</h3><div class="set">';
+    const link = (url, label, sub) => '<a class="row" href="' + url + '" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><label style="cursor:pointer">' + label + '<span class="sub">' + sub + '</span></label><span class="muted" aria-hidden="true">↗</span></a>';
+    h += '<h2 class="grp">Kachelmannwetter</h2><div class="set">';
     h += link('https://kachelmannwetter.com/de', 'Kachelmannwetter', 'Startseite');
     h += link('https://kachelmannwetter.com/de/regenradar', 'Regenradar', 'Radar HD+ für Deutschland');
     h += link('https://kachelmannwetter.com/de/vorhersage', 'Vorhersage', 'Wettervorhersagen');
@@ -489,7 +528,7 @@
         if (p === 'granted') { await enableBackground(); notifyCheck(); }
         renderSettings();
       }
-      if (e.target.id === 'btnTest' && swReg) swReg.showNotification('🌦️ Wetter-Konsens', { body: 'Benachrichtigungen funktionieren.', icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', tag: 'test' });
+      if (e.target.id === 'btnTest' && swReg) swReg.showNotification('Wetter-Konsens', { body: 'Benachrichtigungen funktionieren.', icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', tag: 'test' });
     };
     if ('Notification' in window && Notification.permission === 'granted') enableBackground();
   }

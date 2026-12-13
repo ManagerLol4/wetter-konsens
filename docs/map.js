@@ -4,9 +4,9 @@
   'use strict';
   const GRID_MODELS = ['icon_seamless', 'ecmwf_ifs025', 'gfs_seamless', 'gem_seamless', 'meteofrance_seamless', 'ukmo_seamless'];
   const MODES = [
-    { id: 'radar', label: 'Regenradar', icon: '📡' },
-    { id: 'temp', label: 'Temperatur', icon: '🌡️' },
-    { id: 'lightning', label: 'Blitze', icon: '⚡' },
+    { id: 'radar', label: 'Regenradar', icon: '' },
+    { id: 'temp', label: 'Temperatur', icon: '' },
+    { id: 'lightning', label: 'Blitze', icon: '' },
   ];
 
   let map, el, mode = 'radar', frames = [], idx = -1, timer = null, owned = [], hour = 0, refreshT = null, gridReq = 0;
@@ -49,8 +49,8 @@
     el = container;
     el.innerHTML =
       '<div id="mapBox"></div>' +
-      '<div class="map-modes">' + MODES.map(m => '<button data-mode="' + m.id + '"><span>' + m.icon + '</span>' + m.label + '</button>').join('') + '</div>' +
-      '<button class="map-home" title="Zu meinem Ort" aria-label="Zu meinem Ort">◎</button>' +
+      '<div class="map-modes">' + MODES.map(m => '<button data-mode="' + m.id + '">' + m.label + '</button>').join('') + '</div>' +
+      '<button class="map-home" title="Zu meinem Ort" aria-label="Zu meinem Ort"><svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg></button>' +
       '<div class="map-panel"><div class="map-time"><button class="play" aria-label="Abspielen">▶</button>' +
       '<div class="tl"><input type="range" min="0" max="0" value="0"><div class="ticks"></div></div><span class="tlabel"></span></div>' +
       '<div class="jumps"></div><div class="legend"></div><div class="map-note"></div><a class="km-link" href="https://kachelmannwetter.com/de/regenradar" target="_blank" rel="noopener">Bei Kachelmannwetter ansehen ↗</a></div>';
