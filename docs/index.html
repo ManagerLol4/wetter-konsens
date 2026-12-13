@@ -256,6 +256,55 @@ nav.bottom .badge { position: absolute; top: 7px; left: calc(50% + 6px); backgro
 .maplibregl-ctrl-attrib-button { filter: invert(1); }
 
 .toast { position: fixed; left: 50%; bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--paper); padding: 10px 16px; border-radius: 8px; z-index: 2000; font-size: 15px; display: none; max-width: 90vw; }
+
+/* ---------- Tablet & Desktop: Seitenleiste statt Leiste unten ---------- */
+@media (min-width: 760px) {
+  :root { --rail: 92px; }
+  body { padding-left: var(--rail); }
+  .view { padding-bottom: 40px; }
+  nav.bottom { top: 0; right: auto; width: var(--rail); height: auto; flex-direction: column; justify-content: flex-start; gap: 4px;
+    padding: calc(20px + env(safe-area-inset-top)) 0 env(safe-area-inset-bottom); border-top: 0; border-right: 1px solid var(--rule); }
+  nav.bottom button { flex: none; height: 70px; font-size: 12.5px; }
+  nav.bottom button::before { top: 18px; bottom: 18px; left: 0; right: auto; width: 2px; height: auto; }
+  nav.bottom button:hover { color: var(--ink); }
+  nav.bottom .badge { top: 6px; }
+  #view-map { inset: 0 0 0 var(--rail); }
+  .toast { bottom: 28px; left: calc(50% + var(--rail) / 2); }
+  .wrap, .hero, .ph, .foot { padding-left: 32px; padding-right: 32px; max-width: 720px; }
+  .hours { margin: 0 -32px; padding: 0 26px; }
+  .hours { scrollbar-width: thin; padding-bottom: 6px; }
+  .hours::-webkit-scrollbar { display: block; height: 6px; } .hours::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 3px; }
+  .ph h1 { font-size: 48px; }
+  .day { grid-template-columns: 110px 34px 64px 1fr; }
+  .range { grid-template-columns: 34px 1fr 34px; }
+  .map-panel { right: auto; width: 440px; left: 16px; bottom: 16px; }
+  .map-modes { left: 16px; top: 16px; }
+  .hr:hover { background: var(--rule2); }
+  .day:hover { background: linear-gradient(90deg, transparent, var(--rule2) 8%, var(--rule2) 92%, transparent); }
+  .loc:hover .n { text-decoration: underline; text-underline-offset: 3px; }
+}
+/* Breite Bildschirme: links Lage jetzt + Modellfächer (bleibt stehen), rechts alles Weitere */
+@media (min-width: 1080px) {
+  .wx { display: grid; grid-template-columns: minmax(360px, 5fr) minmax(0, 7fr); column-gap: 56px; max-width: 1320px; margin: 0 auto; padding: 0 40px; }
+  .wx .hero { position: sticky; top: 0; align-self: start; max-width: none; margin: 0; padding: calc(28px + env(safe-area-inset-top)) 0 24px; }
+  .wx .wrap { max-width: none; margin: 0; padding: 28px 0 0; }
+  .wx .wrap > .sec:first-child, .wx .warn-strip + .sec { margin-top: 0; border-top: 0; padding-top: 0; }
+  .wx .warn-strip { margin: 0 0 24px; }
+  .wx .hours { margin: 0; padding: 0 0 6px; }
+  .wx .temp { font-size: 150px; }
+  .wx .temp sup { font-size: 60px; }
+  .wx .hero-side .wi { font-size: 52px; }
+  .wx .cond { font-size: 22px; }
+  .wx .plume { margin-top: 26px; }
+  .wx .stats { grid-template-columns: repeat(4, 1fr); }
+  .wx .stats .stat:nth-child(-n+4) { border-top: 0; padding-top: 2px; }
+  .wx .hdet .stats { grid-template-columns: repeat(3, 1fr); }
+  .wx .hdet .stats .stat { border-top: 1px solid var(--rule2); padding-top: 10px; }
+  .wx .hdet .stats .stat:nth-child(-n+3) { border-top: 0; padding-top: 2px; }
+  .foot { max-width: 1320px; padding: 28px 40px 8px; }
+  #loclist { display: grid; grid-template-columns: 1fr 1fr; column-gap: 32px; }
+  #view-places .ph, #view-places .wrap { max-width: 980px; }
+}
 </style>
 </head>
 <body>
