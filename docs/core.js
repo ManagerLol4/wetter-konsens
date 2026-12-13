@@ -110,6 +110,8 @@
     } finally { clearTimeout(t); }
   }
   const num = v => (typeof v === 'number' && isFinite(v) ? v : null);
+  // Version der gespeicherten Wetterdaten: ältere Daten (ohne Wind/Luftfeuchte) werden neu geholt
+  const DATA_VERSION = 2;
   function dayKey(epoch, off) { return new Date((epoch + off) * 1000).toISOString().slice(0, 10); }
   function localHour(epoch, off) { return new Date((epoch + off) * 1000).getUTCHours(); }
 
@@ -226,7 +228,7 @@
     }
     const alerts = alR.status === 'fulfilled' ? alR.value : [];
     if (alR.status !== 'fulfilled') status.dwd = 'Fehler: ' + alR.reason.message;
-    return { fetched: Date.now(), offset, tz, series, alerts, nina, status };
+    return { v: DATA_VERSION, fetched: Date.now(), offset, tz, series, alerts, nina, status };
   }
 
   // ---------- Konsens ----------
@@ -513,7 +515,7 @@
   }
 
   root.WK = {
-    SOURCES, OM_MODELS, DEFAULT_SETTINGS, LABEL, fetchAll, consensus, events, iconFor, dayName, dayKey,
+    SOURCES, OM_MODELS, DEFAULT_SETTINGS, LABEL, DATA_VERSION, fetchAll, consensus, events, iconFor, dayName, dayKey,
     fmt, load, save, checkAndNotify, localHour,
   };
 })(typeof self !== 'undefined' ? self : this);

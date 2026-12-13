@@ -70,7 +70,7 @@
     await Promise.all(order.filter(l => force || stale(l)).map(refresh));
     notifyCheck();
   }
-  const stale = l => !S.data[l.id] || Date.now() - S.data[l.id].fetched > 15 * 60e3;
+  const stale = l => !S.data[l.id] || (S.data[l.id].v || 1) < WK.DATA_VERSION || Date.now() - S.data[l.id].fetched > 15 * 60e3;
   async function refresh(loc) {
     S.loading[loc.id] = true; rerender();
     try {
