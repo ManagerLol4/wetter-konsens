@@ -5,7 +5,6 @@
   const GRID_MODELS = ['icon_seamless', 'ecmwf_ifs025', 'gfs_seamless', 'gem_seamless', 'meteofrance_seamless', 'ukmo_seamless'];
   const MODES = [
     { id: 'radar', label: 'Regenradar', icon: '📡' },
-    { id: 'rain_fc', label: 'Regen-Prognose', icon: '🌧️' },
     { id: 'temp', label: 'Temperatur', icon: '🌡️' },
     { id: 'lightning', label: 'Blitze', icon: '⚡' },
   ];
@@ -66,7 +65,7 @@
     $('.map-home').onclick = () => map.flyTo({ center: [center[1], center[0]], zoom: Math.max(map.getZoom(), 7) });
     $('.play').onclick = togglePlay;
     $('input[type=range]').oninput = e => { stop(); show(+e.target.value); };
-    map.on('moveend', () => { if (mode === 'temp' || mode === 'rain_fc') loadGrid(); });
+    map.on('moveend', () => { if (mode === 'temp' || mode === 'radar') loadGrid(); });
     init.center = center;
   }
 
@@ -169,8 +168,13 @@
     const lastObs = frames.length ? frames[frames.length - 1].ts : dwdLast;
     // Vorhersage (Nowcast) für die nächsten 2 Std. – nur Deutschland
     for (let ts = lastObs + Q; ts <= dwdLast + 120 * 6e4; ts += Q) frames.push({ ts, fc: true, dwd: dwdSrc(ts) });
+    // Danach bis +48 Std.: stündlicher Durchschnitt der Wettermodelle (überall)
+    const hourStart = Math.floor(now / 36e5) * 36e5, lastFc = frames[frames.length - 1].ts;
+    // stündlich bis +12 Std., danach alle 3 Std. (hält die Zeitleiste übersichtlich)
+    for (let h = 1; h <= 48; h += h < 12 ? 1 : 3) { const ts = hourStart + h * 36e5; if (ts > lastFc + 20 * 6e4) frames.push({ ts, fc: true, model: true, hour: h }); }
     setupRange(frames.length, frames.reduce((b, f, i) => f.fc ? b : i, 0));
-    note('Radar aus ganz Europa und der Welt (RainViewer), über Deutschland in hoher Auflösung vom Deutschen Wetterdienst. Die Vorhersage für die nächsten 2 Std. gibt es nur für Deutschland.');
+    note('Bis jetzt: gemessenes Radar (weltweit RainViewer, über Deutschland genauer vom DWD). Danach 2 Std. DWD-Radarvorhersage für Deutschland, anschließend bis 48 Std. der Durchschnitt aus 6 Wettermodellen (überall).');
+    loadGrid(); // Modelldaten schon im Hintergrund holen
     preloadDwd();
   }
 
@@ -249,9 +253,12 @@
     // Markierung "jetzt" auf der Zeitleiste
     const ticks = $('.ticks');
     if (frames.length) {
+      const pc = i => (i / (n - 1) * 100) + '%';
       const nowI = frames.reduce((b, f, i) => f.fc ? b : i, 0);
-      ticks.innerHTML = '<i style="left:' + (nowI / (n - 1) * 100) + '%"></i><span style="left:' + (nowI / (n - 1) * 100) + '%">jetzt</span>' +
-        (nowI < n - 1 ? '<em style="left:' + (nowI / (n - 1) * 100) + '%;right:0"></em>' : '');
+      let mI = frames.findIndex(f => f.model); if (mI < 0) mI = n - 1;
+      ticks.innerHTML = '<i style="left:' + pc(nowI) + '"></i><span style="left:' + pc(nowI) + '">jetzt</span>' +
+        (nowI < mI ? '<em style="left:' + pc(nowI) + ';right:calc(100% - ' + pc(mI) + ')"></em>' : '') +
+        (frames.some(f => f.model) ? '<em class="m" style="left:' + pc(mI) + ';right:0"></em><span style="left:' + pc(Math.round((mI + n - 1) / 2)) + '">bis +48 Std.</span>' : '');
     } else ticks.innerHTML = '<em style="left:0;right:0;opacity:.35"></em>';
     show(Math.max(0, start || 0));
   }
@@ -261,6 +268,16 @@
     $('input[type=range]').value = i;
     if (!frames.length) { hour = i; paintGrid(); return; }
     const f = frames[i], my = ++showSeq;
+    if (f.model) {
+      idx = i; hour = f.hour;
+      applyOpacity(); // Radarbilder aus
+      gridVis(true);
+      label(f, lastGrid ? null : 'Modelle laden …');
+      if (!lastGrid) await loadGrid(); else paintGrid();
+      if (my === showSeq) label(f);
+      return;
+    }
+    gridVis(false);
     label(f, !f.rvLayer && f.rv ? 'lädt …' : null);
     await ensureRv(f);
     if (my !== showSeq) return;
@@ -270,8 +287,11 @@
     ensureDwd(f);
     if (timer) { const nx = frames[(i + 1) % frames.length]; ensureRv(nx); ensureDwd(nx); }
   }
+  function gridVis(on) {
+    for (const id of ['grid', 'gridlab']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+  }
   function label(f, override) {
-    let sub = f.fc ? 'Vorhersage DE' : rel(f.ts);
+    let sub = f.model ? 'Modell-Prognose · in ' + f.hour + ' Std.' : f.fc ? 'Radar-Vorhersage DE' : rel(f.ts);
     if (f.fc && f.dwd && !f.dwdLayer) sub = f.dwdFailed ? 'DWD gerade nicht erreichbar' : 'Vorhersage lädt …';
     $('.tlabel').innerHTML = timeStr(f.ts) + '<small class="' + (f.fc ? 'fc' : '') + '">' + (override || sub) + '</small>';
   }
@@ -312,7 +332,7 @@
     for (;;) {
       sy = s * D2R;
       i0 = Math.floor(w / s); i1 = Math.ceil(e / s); j0 = Math.floor(mercY(so) / sy); j1 = Math.ceil(mercY(n) / sy);
-      if ((i1 - i0 + 1) * (j1 - j0 + 1) <= 220) break;
+      if ((i1 - i0 + 1) * (j1 - j0 + 1) <= 180) break;
       s *= 1.5;
     }
     const pts = [];
@@ -323,27 +343,53 @@
     return { s, sy, i0, i1, j0, j1, cols: i1 - i0 + 1, rows: j1 - j0 + 1, pts };
   }
 
+  // Modelldaten: gleichzeitig in Paketen abrufen, sofort zeichnen sobald ein Paket da ist,
+  // und 30 Min. lang auch über App-Neustarts hinweg merken.
+  let cacheLoaded = false, saveT = null;
+  async function loadCache() {
+    if (cacheLoaded || !window.WK) return; cacheLoaded = true;
+    const c = await WK.load('gridCache', null);
+    const fresh = Date.now() - 30 * 6e4, hourStart = Math.floor(Date.now() / 36e5) * 3600;
+    if (c) for (const [k, v] of Object.entries(c)) if (v.at > fresh && v.times && v.times[0] === hourStart && !gridCache.has(k)) gridCache.set(k, v);
+  }
+  function saveCache() {
+    clearTimeout(saveT);
+    saveT = setTimeout(() => {
+      if (!window.WK) return;
+      const fresh = Date.now() - 30 * 6e4, out = {};
+      [...gridCache.entries()].filter(([, v]) => v.at > fresh).slice(-700).forEach(([k, v]) => { out[k] = v; });
+      WK.save('gridCache', out);
+    }, 1500);
+  }
+  const gridVisible = () => mode === 'temp' || (mode === 'radar' && frames[idx] && frames[idx].model);
   async function loadGrid() {
+    await loadCache();
     const my = ++gridReq;
     const g = gridSpec();
-    const fresh = Date.now() - 30 * 6e4;
-    const missing = g.pts.filter(p => { const c = gridCache.get(p.key); return !c || c.at < fresh; });
-    if (missing.length) note('Berechne Durchschnitt aus ' + GRID_MODELS.length + ' Wettermodellen …');
-    for (let k = 0; k < missing.length; k += 60) {
-      const chunk = missing.slice(k, k + 60);
-      const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + chunk.map(p => p.lat).join(',') + '&longitude=' + chunk.map(p => p.lon).join(',') +
-        '&hourly=temperature_2m,precipitation&models=' + GRID_MODELS.join(',') + '&forecast_days=3&timeformat=unixtime&timezone=GMT';
-      let j;
-      try { j = await fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }); }
-      catch (e) { note('Modelldaten gerade nicht verfügbar (' + e.message + '). Bitte gleich nochmal versuchen.'); return; }
-      (Array.isArray(j) ? j : [j]).forEach((loc, q) => gridCache.set(chunk[q].key, { at: Date.now(), ...reduce(loc.hourly) }));
-      if (my !== gridReq) return;
-    }
-    if (my !== gridReq || (mode !== 'temp' && mode !== 'rain_fc')) return;
+    const fresh = Date.now() - 30 * 6e4, hourStart = Math.floor(Date.now() / 36e5) * 3600;
+    const missing = g.pts.filter(p => { const c = gridCache.get(p.key); return !c || c.at < fresh || c.times[0] !== hourStart; });
     lastGrid = g;
-    paintGrid();
-    note('Durchschnitt aus ' + GRID_MODELS.length + ' Modellen: ICON (DWD), ECMWF, GFS, GEM, Météo-France, UK Met Office · Regler = Stunden ab jetzt.' + (mode === 'rain_fc' ? ' Kräftige Farbe = viele Modelle einig.' : ''));
+    if (gridVisible()) paintGrid();
+    if (!missing.length) { if (mode === 'temp') noteTemp(); return; }
+    if (mode === 'temp') note('Lade Durchschnitt aus ' + GRID_MODELS.length + ' Wettermodellen …');
+    const chunks = [];
+    for (let k = 0; k < missing.length; k += 40) chunks.push(missing.slice(k, k + 40));
+    let failed = null;
+    await Promise.all(chunks.map(async chunk => {
+      const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + chunk.map(p => p.lat).join(',') + '&longitude=' + chunk.map(p => p.lon).join(',') +
+        '&hourly=temperature_2m,precipitation&models=' + GRID_MODELS.join(',') + '&forecast_hours=49&timeformat=unixtime&timezone=GMT';
+      try {
+        const j = await fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+        (Array.isArray(j) ? j : [j]).forEach((loc, q) => gridCache.set(chunk[q].key, { at: Date.now(), ...reduce(loc.hourly) }));
+        if (my === gridReq && gridVisible()) paintGrid();
+      } catch (e) { failed = e; }
+    }));
+    if (my !== gridReq) return;
+    saveCache();
+    if (failed && mode === 'temp') note('Ein Teil der Modelldaten fehlt gerade (' + failed.message + '). Bitte gleich nochmal versuchen.');
+    else if (mode === 'temp') noteTemp();
   }
+  const noteTemp = () => note('Durchschnitt aus ' + GRID_MODELS.length + ' Modellen: ICON (DWD), ECMWF, GFS, GEM, Météo-France, UK Met Office · Regler = Stunden ab jetzt.');
   function reduce(h) {
     const start = Math.floor(Date.now() / 36e5) * 3600;
     const i0 = Math.max(0, h.time.findIndex(t => t >= start));
@@ -355,7 +401,7 @@
         if (t != null) { ts += t; tn++; }
         if (p != null) { ps += p; pn++; if (p >= 0.1) wet++; }
       }
-      times.push(h.time[i]); T.push(tn ? ts / tn : null); P.push(pn ? ps / pn : null); S.push(pn ? wet / pn : null);
+      times.push(h.time[i]); T.push(tn ? Math.round(ts / tn * 10) / 10 : null); P.push(pn ? Math.round(ps / pn * 100) / 100 : null); S.push(pn ? Math.round(wet / pn * 100) / 100 : null);
     }
     return { times, T, P, S };
   }
@@ -399,17 +445,16 @@
         paint: { 'text-color': '#fff', 'text-halo-color': 'rgba(0,0,0,.55)', 'text-halo-width': 1.3 } }, BEFORE);
       owned.push('gridlab');
     }
-    if (ts) $('.tlabel').innerHTML = (hour === 0 ? 'Jetzt' : timeStr(ts)) + '<small class="' + (hour ? 'fc' : '') + '">' + (hour ? 'in ' + hour + ' Std.' : 'Modell-Durchschnitt') + '</small>';
+    if (ts && mode === 'temp') $('.tlabel').innerHTML = (hour === 0 ? 'Jetzt' : timeStr(ts)) + '<small class="' + (hour ? 'fc' : '') + '">' + (hour ? 'in ' + hour + ' Std.' : 'Modell-Durchschnitt') + '</small>';
   }
 
   function legend() {
     const lg = $('.legend');
     const bar = (l, cols, r) => '<span>' + l + '</span><i style="background:linear-gradient(90deg,' + cols.join(',') + ')"></i><span>' + r + '</span>';
     if (mode === 'temp') lg.innerHTML = bar('−10°', [-10, -4, 0, 4, 8, 12, 16, 20, 25, 30].map(t => rgb(ramp(TSTOPS, t))), '30°');
-    else if (mode === 'rain_fc') lg.innerHTML = bar('leicht', PSTOPS.map(s => rgb(s[1])), 'stark');
     else if (mode === 'lightning') lg.innerHTML = bar('einzelne', ['#ffe066', '#ff9f1c', '#e63946', '#9d0208'], 'viele Blitze');
     else lg.innerHTML = bar('leicht', ['#8ce696', '#2fb84a', '#1e9632', '#f0e040', '#ffa020', '#ff2a2a', '#c020b0'], 'stark');
   }
 
-  window.WKMap = { init, invalidate, setPlaces, get map() { return map; }, get state() { return { idx, frames: frames.map(f => ({ t: new Date(f.ts).toISOString().slice(11, 16), fc: f.fc, rv: f.rvLayer, dwd: f.dwdLayer, dwdF: f.dwdFailed, hasDwd: !!f.dwd })) }; } };
+  window.WKMap = { init, invalidate, setPlaces, get map() { return map; }, get state() { return { idx, frames: frames.map(f => ({ t: new Date(f.ts).toISOString().slice(11, 16), fc: f.fc, model: !!f.model, rv: f.rvLayer, dwd: f.dwdLayer, dwdF: f.dwdFailed, hasDwd: !!f.dwd })) }; } };
 })();
