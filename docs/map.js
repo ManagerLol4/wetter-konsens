@@ -37,7 +37,15 @@
   const rgb = c => 'rgb(' + c.join(',') + ')';
 
   // ---------- Start ----------
-  function init(container, center, places) {
+  // Ausschnitt: Ort mit ca. 100 km Umkreis, im freien Bereich zwischen Knopfleiste und Zeitleiste
+  function viewAround(c, animate) {
+    const dLat = 100 / 111, dLon = 100 / (111 * Math.cos(c[0] * D2R));
+    const modes = el.querySelector('.map-modes'), panel = el.querySelector('.map-panel'), H = el.clientHeight || 600;
+    let top = modes ? modes.offsetTop + modes.offsetHeight + 10 : 60, bottom = panel ? panel.offsetHeight + 20 : 200;
+    if (H - top - bottom < 160) bottom = Math.max(20, H - top - 160);
+    map.fitBounds([[c[1] - dLon, c[0] - dLat], [c[1] + dLon, c[0] + dLat]], { padding: { top, bottom, left: 12, right: 12 }, duration: animate ? 800 : 0, maxZoom: 9 });
+  }
+  function init(container, center, places, local) {
     el = container;
     el.innerHTML =
       '<div id="mapBox"></div>' +
@@ -57,10 +65,11 @@
       if (at) at.classList.remove('maplibregl-compact-show');
       styleBase();
       addPlaces(places || []);
+      if (local) viewAround(init.center, false); // mit Ort: ca. 100 km Umkreis; ohne: ganz Deutschland
       setMode(mode);
     });
     el.querySelector('.map-modes').onclick = e => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); };
-    $('.map-home').onclick = () => map.flyTo({ center: [center[1], center[0]], zoom: Math.max(map.getZoom(), 7) });
+    $('.map-home').onclick = () => viewAround(init.center, true);
     $('.play').onclick = togglePlay;
     $('input[type=range]').oninput = e => { stop(); show(+e.target.value); };
     $('.jumps').onclick = e => { const b = e.target.closest('[data-i]'); if (b) { stop(); show(+b.dataset.i); } };
@@ -104,7 +113,7 @@
     if (!map) return;
     if (center) init.center = center;
     const s = map.getSource('places'); if (s) s.setData(placesGeo(places));
-    if (center) map.easeTo({ center: [center[1], center[0]] });
+    if (center) viewAround(center, true);
   }
   function invalidate() { if (map) setTimeout(() => map.resize(), 50); }
 
@@ -404,7 +413,7 @@
       jumps.push(['Jetzt', nowI]);
       for (const h of [1, 3, 6, 12, 24, 48]) {
         let best = -1;
-        frames.forEach((f, i) => { if (f.fc && Math.abs(f.ts - now - h * 36e5) <= 40 * 6e4 && (best < 0 || Math.abs(f.ts - now - h * 36e5) < Math.abs(frames[best].ts - now - h * 36e5))) best = i; });
+        frames.forEach((f, i) => { if (f.fc && Math.abs(f.ts - now - h * 36e5) <= 100 * 6e4 && (best < 0 || Math.abs(f.ts - now - h * 36e5) < Math.abs(frames[best].ts - now - h * 36e5))) best = i; });
         if (best >= 0 && !jumps.some(j => j[1] === best)) jumps.push(['+' + h + ' h', best]);
       }
     } else for (const h of [0, 3, 6, 12, 24, 47]) if (h <= n - 1) jumps.push([h ? '+' + (h === 47 ? 48 : h) + ' h' : 'Jetzt', h]);

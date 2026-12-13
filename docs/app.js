@@ -126,7 +126,7 @@
     try {
       await loadMapLib();
       WKMap.setOptions({ euOnly: !!S.settings.mapEuOnly });
-      WKMap.init($('#mapWrap'), center, S.locs.map(l => ({ name: locName(l), lat: l.lat, lon: l.lon })));
+      WKMap.init($('#mapWrap'), center, S.locs.map(l => ({ name: locName(l), lat: l.lat, lon: l.lon })), !!loc);
       mapReady = true;
     } catch (e) { $('#mapWrap').innerHTML = '<div class="empty"><div class="big">🗺️</div>Karten konnten nicht geladen werden (offline?).</div>'; }
   }
