@@ -22,7 +22,11 @@
   // ---------- Start ----------
   async function init() {
     if ('serviceWorker' in navigator) {
-      try { swReg = await navigator.serviceWorker.register('sw.js'); } catch (e) { console.warn('SW', e); }
+      // Neue App-Version: einmal automatisch neu laden
+      const hadSw = !!navigator.serviceWorker.controller;
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSw && !reloaded) { reloaded = true; location.reload(); } });
+      try { swReg = await navigator.serviceWorker.register('sw.js'); swReg.update(); } catch (e) { console.warn('SW', e); }
     }
     S.locs = await WK.load('locations', []);
     S.settings = Object.assign({}, WK.DEFAULT_SETTINGS, await WK.load('settings', {}));

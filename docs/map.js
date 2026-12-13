@@ -47,7 +47,7 @@
       '<button class="map-home" title="Zu meinem Ort" aria-label="Zu meinem Ort">◎</button>' +
       '<div class="map-panel"><div class="map-time"><button class="play" aria-label="Abspielen">▶</button>' +
       '<div class="tl"><input type="range" min="0" max="0" value="0"><div class="ticks"></div></div><span class="tlabel"></span></div>' +
-      '<div class="legend"></div><div class="map-note"></div></div>';
+      '<div class="jumps"></div><div class="legend"></div><div class="map-note"></div></div>';
     map = new maplibregl.Map({
       container: $('#mapBox'), style: 'https://tiles.openfreemap.org/styles/dark', center: [center[1], center[0]], zoom: 5.4,
       attributionControl: false, dragRotate: false, pitchWithRotate: false, maxZoom: 11, minZoom: 2,
@@ -65,6 +65,7 @@
     $('.map-home').onclick = () => map.flyTo({ center: [center[1], center[0]], zoom: Math.max(map.getZoom(), 7) });
     $('.play').onclick = togglePlay;
     $('input[type=range]').oninput = e => { stop(); show(+e.target.value); };
+    $('.jumps').onclick = e => { const b = e.target.closest('[data-i]'); if (b) { stop(); show(+b.dataset.i); } };
     map.on('moveend', () => { if (mode === 'temp' || mode === 'radar') loadGrid(); });
     init.center = center;
   }
@@ -258,14 +259,27 @@
       let mI = frames.findIndex(f => f.model); if (mI < 0) mI = n - 1;
       ticks.innerHTML = '<i style="left:' + pc(nowI) + '"></i><span style="left:' + pc(nowI) + '">jetzt</span>' +
         (nowI < mI ? '<em style="left:' + pc(nowI) + ';right:calc(100% - ' + pc(mI) + ')"></em>' : '') +
-        (frames.some(f => f.model) ? '<em class="m" style="left:' + pc(mI) + ';right:0"></em><span style="left:' + pc(Math.round((mI + n - 1) / 2)) + '">bis +48 Std.</span>' : '');
+        (frames.some(f => f.model) ? '<em class="m" style="left:' + pc(mI) + ';right:0"></em>' : '');
     } else ticks.innerHTML = '<em style="left:0;right:0;opacity:.35"></em>';
+    // Schnellwahl: Jetzt und Vorschau-Zeitpunkte
+    const jumps = [];
+    if (frames.length) {
+      const nowI = frames.reduce((b, f, i) => f.fc ? b : i, 0), now = frames[nowI].ts;
+      jumps.push(['Jetzt', nowI]);
+      for (const h of [1, 3, 6, 12, 24, 48]) {
+        let best = -1;
+        frames.forEach((f, i) => { if (f.fc && Math.abs(f.ts - now - h * 36e5) <= 40 * 6e4 && (best < 0 || Math.abs(f.ts - now - h * 36e5) < Math.abs(frames[best].ts - now - h * 36e5))) best = i; });
+        if (best >= 0 && !jumps.some(j => j[1] === best)) jumps.push(['+' + h + ' h', best]);
+      }
+    } else for (const h of [0, 3, 6, 12, 24, 47]) if (h <= n - 1) jumps.push([h ? '+' + (h === 47 ? 48 : h) + ' h' : 'Jetzt', h]);
+    $('.jumps').innerHTML = jumps.map(j => '<button data-i="' + j[1] + '">' + j[0] + '</button>').join('');
     show(Math.max(0, start || 0));
   }
 
   let showSeq = 0;
   async function show(i) {
     $('input[type=range]').value = i;
+    el.querySelectorAll('.jumps button').forEach(b => b.classList.toggle('on', +b.dataset.i === i));
     if (!frames.length) { hour = i; paintGrid(); return; }
     const f = frames[i], my = ++showSeq;
     if (f.model) {
