@@ -53,7 +53,7 @@
       '<button class="map-home" title="Zu meinem Ort" aria-label="Zu meinem Ort">◎</button>' +
       '<div class="map-panel"><div class="map-time"><button class="play" aria-label="Abspielen">▶</button>' +
       '<div class="tl"><input type="range" min="0" max="0" value="0"><div class="ticks"></div></div><span class="tlabel"></span></div>' +
-      '<div class="jumps"></div><div class="legend"></div><div class="map-note"></div></div>';
+      '<div class="jumps"></div><div class="legend"></div><div class="map-note"></div><a class="km-link" href="https://kachelmannwetter.com/de/regenradar" target="_blank" rel="noopener">Bei Kachelmannwetter ansehen ↗</a></div>';
     map = new maplibregl.Map({
       container: $('#mapBox'), style: 'https://tiles.openfreemap.org/styles/dark', center: [center[1], center[0]], zoom: 5.4,
       attributionControl: false, dragRotate: false, pitchWithRotate: false, maxZoom: 11, minZoom: 2,
@@ -70,6 +70,8 @@
     });
     el.querySelector('.map-modes').onclick = e => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); };
     $('.map-home').onclick = () => viewAround(init.center, true);
+    // Ort-Knopf immer knapp über dem Panel halten (Panel-Höhe ändert sich je nach Text)
+    { const pn = el.querySelector('.map-panel'), hb = el.querySelector('.map-home'); const place = () => { hb.style.bottom = (el.clientHeight - pn.offsetTop + 12) + 'px'; }; place(); if (window.ResizeObserver) new ResizeObserver(place).observe(pn); }
     $('.play').onclick = togglePlay;
     $('input[type=range]').oninput = e => { stop(); show(+e.target.value); };
     $('.jumps').onclick = e => { const b = e.target.closest('[data-i]'); if (b) { stop(); show(+b.dataset.i); } };
@@ -135,6 +137,7 @@
   async function setMode(m) {
     mode = m;
     el.querySelectorAll('.map-modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+    const km = el.querySelector('.km-link'); if (km) km.href = 'https://kachelmannwetter.com/de/' + (m === 'lightning' ? 'blitze' : 'regenradar');
     clear();
     $('.map-time').style.display = m === 'lightning' ? 'none' : 'flex';
     note('Lädt …');
