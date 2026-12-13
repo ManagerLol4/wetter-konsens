@@ -289,9 +289,15 @@
   // Bild zeichnen: Form aus ICON-EU, Stärke innerhalb der untersten Stufe und Sicherheit aus dem
   // Durchschnitt der 6 Modelle (blasser, wo nur wenige Modelle Regen erwarten).
   let gridVer = 0;
+  const opts = { euOnly: false }; // Einstellung „Prognose nur aus ICON-EU“
+  function setOptions(o) {
+    const before = opts.euOnly;
+    Object.assign(opts, o || {});
+    if (before !== opts.euOnly && map) euGridChanged();
+  }
   function renderEu(f) {
     const { W, H, cls } = f.eu;
-    const g = lastGrid;
+    const g = opts.euOnly ? null : lastGrid; // ohne Durchschnitt: einheitliche Farben je Stufe
     let colOf = null, rowOf = null, Pg = null, Sg = null;
     if (g) {
       Pg = new Float32Array(g.pts.length); Sg = new Float32Array(g.pts.length);
@@ -656,5 +662,5 @@
     else lg.innerHTML = bar('leicht', ['#8ce696', '#2fb84a', '#1e9632', '#f0e040', '#ffa020', '#ff2a2a', '#c020b0'], 'stark');
   }
 
-  window.WKMap = { init, invalidate, setPlaces, get map() { return map; }, get state() { return { idx, frames: frames.map(f => ({ t: new Date(f.ts).toISOString().slice(11, 16), fc: f.fc, model: !!f.model, rv: f.rvLayer, dwd: f.dwdLayer, bsF: !!f.bsFailed, bsNone: !!f.bsNone })) }; } };
+  window.WKMap = { init, invalidate, setPlaces, setOptions, get map() { return map; }, get state() { return { idx, frames: frames.map(f => ({ t: new Date(f.ts).toISOString().slice(11, 16), fc: f.fc, model: !!f.model, rv: f.rvLayer, dwd: f.dwdLayer, bsF: !!f.bsFailed, bsNone: !!f.bsNone })) }; } };
 })();

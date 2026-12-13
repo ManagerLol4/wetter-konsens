@@ -123,6 +123,7 @@
     if (mapReady) { WKMap.invalidate(); return; }
     try {
       await loadMapLib();
+      WKMap.setOptions({ euOnly: !!S.settings.mapEuOnly });
       WKMap.init($('#mapWrap'), center, S.locs.map(l => ({ name: locName(l), lat: l.lat, lon: l.lon })));
       mapReady = true;
     } catch (e) { $('#mapWrap').innerHTML = '<div class="empty"><div class="big">🗺️</div>Karten konnten nicht geladen werden (offline?).</div>'; }
@@ -332,7 +333,10 @@
     h += sw('snow', st.snow, 'Schnee') + '</div>';
     h += '<h3 class="muted" style="margin:18px 4px 0;font-size:12px;text-transform:uppercase;letter-spacing:.05em">Schwellen</h3><div class="set">';
     h += nu('frost', 'Frost ab Tiefstwert ≤', '°C') + nu('heat', 'Hitze ab Höchstwert ≥', '°C') + nu('gust', 'Sturmböen ab', 'km/h') + nu('rainDay', 'Starkregen ab', 'mm/Tag') + nu('thunderShare', 'Gewitter, wenn ≥', '% Modelle') + nu('lookaheadDays', 'Vorausschau', 'Tage') + '</div>';
-    h += '<h3 class="muted" style="margin:18px 4px 0;font-size:12px;text-transform:uppercase;letter-spacing:.05em">Wetterquellen (' + WK.SOURCES.length + ')</h3><div class="set">';
+    h += '<h3 class="muted" style="margin:18px 4px 0;font-size:12px;text-transform:uppercase;letter-spacing:.05em">Karte</h3><div class="set">';
+    h += sw('mapEuOnly', st.mapEuOnly, 'Prognose nur aus ICON-EU', 'Regenradar ab ca. +2 Std.: einheitliche, kräftige Flächen. Aus = Abstufung und Blässe nach Einigkeit der 6 Modelle') + '</div>';
+    h += '<h3 class="muted" style="margin:18px 4px 0;font-size:12px;text-transform:uppercase;letter-spacing:.05em">Wetterquellen (' + WK.SOURCES.length + ')</h3>';
+    h += '<p class="muted" style="margin:8px 4px 0;font-size:12.5px">Gilt für die Wetter-Ansicht deiner Orte. Die Karte nutzt immer dieselben 6 Modelle.</p><div class="set" style="margin-top:8px">';
     h += WK.SOURCES.map(s => sw('src_' + s.id, !(st.disabled || []).includes(s.id), esc(s.name), esc(s.org))).join('') + '</div>';
     // Kachelmannwetter: nur Links (öffnen die Seiten im Browser), keine Daten in der App
     const link = (url, label, sub) => '<a class="row" href="' + url + '" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><label style="cursor:pointer">' + label + '<span class="sub">' + sub + '</span></label><span class="muted">↗</span></a>';
@@ -420,6 +424,7 @@
       else S.settings[k] = e.target.value;
       await WK.save('settings', S.settings);
       if (k.startsWith('src_') || k === 'dwd' || k === 'nina') refreshAll(true);
+      if (k === 'mapEuOnly' && window.WKMap) WKMap.setOptions({ euOnly: S.settings.mapEuOnly });
     };
     $('#view-settings').onclick = async e => {
       if (e.target.id === 'btnPerm') {

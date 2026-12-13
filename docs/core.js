@@ -28,6 +28,7 @@
 
   const DEFAULT_SETTINGS = {
     disabled: [],            // abgeschaltete Quellen-IDs
+    mapEuOnly: false,        // Karte: Prognose nur aus ICON-EU (einheitlich, ohne Modell-Abstufung)
     notify: true,
     frost: 0,                // °C Tiefstwert
     heat: 30,                // °C Höchstwert
