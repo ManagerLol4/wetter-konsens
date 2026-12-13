@@ -1,7 +1,7 @@
-/* Wetter-Konsens – Service Worker: Offline-Start, Hintergrund-Prüfung, Benachrichtigungen */
+﻿/* Wetter-Konsens â€“ Service Worker: Offline-Start, Hintergrund-PrÃ¼fung, Benachrichtigungen */
 importScripts('core.js');
 
-const SHELL = 'wk-shell-v9';
+const SHELL = 'wk-shell-v10';
 const FILES = ['./', 'index.html', 'app.js', 'core.js', 'map.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge-96.png'];
 
 self.addEventListener('install', e => {
@@ -11,7 +11,7 @@ self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('wk-shell-') && k !== SHELL).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
-// App-Dateien: erst Netz (damit Updates ankommen), sonst Cache. Wetter-APIs laufen direkt übers Netz.
+// App-Dateien: erst Netz (damit Updates ankommen), sonst Cache. Wetter-APIs laufen direkt Ã¼bers Netz.
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin || e.request.method !== 'GET') return;

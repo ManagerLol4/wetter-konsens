@@ -345,7 +345,7 @@
     h += link('https://kachelmannwetter.com/de/regenradar', 'Regenradar', 'Radar HD+ für Deutschland');
     h += link('https://kachelmannwetter.com/de/vorhersage', 'Vorhersage', 'Wettervorhersagen');
     h += link('https://kachelmannwetter.com/de/blitze', 'Blitze', 'Blitzortung Deutschland');
-    h += link('https://www.youtube.com/@JoergKachelmann', 'YouTube: Jörg Kachelmann', 'Videos und Wetter-Einschätzungen') + '</div>';
+    h += link('https://www.youtube.com/channel/UCb3xrYfO7IQcHnkjNHJH0IQ', 'YouTube: Kachelmannwetter', 'Offizieller Kanal: tägliche Wetterberichte, Livestreams bei Unwetter') + '</div>';
     h += '<p class="muted" id="bgInfo" style="margin:14px 4px"></p></div>';
     $('#view-settings').innerHTML = h;
     bgStatus();
