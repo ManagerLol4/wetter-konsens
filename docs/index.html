@@ -84,6 +84,10 @@ nav.bottom .badge { position: absolute; top: 7px; left: calc(50% + 6px); backgro
 .hero-line { margin: 18px 0 0; font-size: 16px; font-weight: 500; }
 .hero-meta { margin-top: 2px; font-size: 13.5px; color: var(--muted); }
 .hero-meta b { color: var(--ink); font-weight: 600; }
+.ob-line { margin-top: 0; }
+.ob-cmp { margin: 0 0 10px; font-size: 15px; }
+.ob-src { margin: 8px 0 0; font-size: 12.5px; color: var(--muted); }
+.ob-src a { color: var(--muted); }
 
 .plume { margin: 18px -4px 0; }
 .plume svg { display: block; width: 100%; height: auto; overflow: visible; }
@@ -329,6 +333,8 @@ nav.bottom .badge { position: absolute; top: 7px; left: calc(50% + 6px); backgro
   .wx .stats.st4 { grid-template-columns: repeat(4, 1fr); }
   .wx .stats.st4 .stat:nth-child(-n+4) { border-top: 0; padding-top: 2px; }
   .wx .ex-sunsec .stats { grid-template-columns: repeat(3, 1fr); }
+  .wx .ob-sec .stats { grid-template-columns: repeat(3, 1fr); }
+  .wx .ob-sec .stats .stat:nth-child(-n+3) { border-top: 0; padding-top: 2px; }
   .wx .ex-sunsec .stats .stat:nth-child(-n+3) { border-top: 0; padding-top: 2px; }
   .wx .ex-sp, .wx .ex-arc { max-width: 620px; }
   .wx .hdet .stats { grid-template-columns: repeat(3, 1fr); }
@@ -362,6 +368,7 @@ nav.bottom .badge { position: absolute; top: 7px; left: calc(50% + 6px); backgro
 <div class="toast" id="toast"></div>
 
 <script src="core.js"></script>
+<script src="obs.js"></script>
 <script src="extras.js"></script>
 <script src="app.js"></script>
 </body>

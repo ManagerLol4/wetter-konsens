@@ -1,0 +1,98 @@
+/* Wetter-Konsens – Gemessene Werte: nächste DWD-Station (Bright Sky) und private Stationen
+   von Sensor.Community im Umkreis (vorgefiltert in data/sensors.json). */
+(function () {
+  'use strict';
+  const D2R = Math.PI / 180;
+  const km = (a, b) => { const x = (b.lon - a.lon) * D2R * Math.cos((a.lat + b.lat) / 2 * D2R), y = (b.lat - a.lat) * D2R; return Math.hypot(x, y) * 6371; };
+  const median = a => { const s = [...a].sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; };
+  const f1 = (v, d = 1) => v == null ? '–' : v.toFixed(d).replace('.', ',').replace('-', '−');
+  const DIRS = ['Nord', 'Nordost', 'Ost', 'Südost', 'Süd', 'Südwest', 'West', 'Nordwest'];
+  const dirName = d => d == null ? '' : DIRS[Math.round(d / 45) % 8];
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // Bright-Sky-Stationsnamen sind ohne Umlaute geschrieben („Koeln/Bonn“)
+  // (allgemeines Ersetzen ginge bei Soest oder Itzehoe schief, daher nur bekannte Wortteile)
+  const UML = [['Koeln', 'Köln'], ['Muenchen', 'München'], ['Duesseldorf', 'Düsseldorf'], ['Nuernberg', 'Nürnberg'], ['Wuerzburg', 'Würzburg'], ['Muenster', 'Münster'],
+    ['Saarbruecken', 'Saarbrücken'], ['Goettingen', 'Göttingen'], ['Luebeck', 'Lübeck'], ['Luedenscheid', 'Lüdenscheid'], ['Guetersloh', 'Gütersloh'], ['Moenchengladbach', 'Mönchengladbach'],
+    ['Tuebingen', 'Tübingen'], ['Fuerstenzell', 'Fürstenzell'], ['Kloetze', 'Klötze'], ['Lueneburg', 'Lüneburg'], ['Baerwalde', 'Bärwalde'], ['Schoenefeld', 'Schönefeld']];
+  const nice = s => UML.reduce((a, [x, y]) => a.split(x).join(y), String(s || ''));
+
+  let sensP = null, sensAt = 0;
+  const sensors = () => {
+    if (!sensP || Date.now() - sensAt > 10 * 6e4) {
+      sensAt = Date.now();
+      sensP = fetch('data/sensors.json?t=' + Math.floor(Date.now() / 3e5)).then(r => r.ok ? r.json() : null).catch(() => null);
+    }
+    return sensP;
+  };
+  const cache = new Map();
+
+  async function load(loc) {
+    const key = loc.lat.toFixed(3) + ',' + loc.lon.toFixed(3), c = cache.get(key);
+    if (c && Date.now() - c.at < 10 * 6e4) return c;
+    const [dwd, priv] = await Promise.all([loadDwd(loc).catch(() => null), loadPriv(loc).catch(() => null)]);
+    const o = { at: Date.now(), dwd, priv };
+    cache.set(key, o);
+    return o;
+  }
+  async function loadDwd(loc) {
+    const j = await fetch('https://api.brightsky.dev/current_weather?lat=' + loc.lat + '&lon=' + loc.lon + '&max_dist=40000').then(r => r.ok ? r.json() : null);
+    if (!j || !j.weather || j.weather.temperature == null) return null;
+    const src = (j.sources || []).find(s => s.id === j.weather.source_id) || (j.sources || [])[0] || {};
+    return { w: j.weather, name: nice(src.station_name), dist: src.distance != null ? src.distance / 1000 : null, ts: Date.parse(j.weather.timestamp) };
+  }
+  async function loadPriv(loc) {
+    const d = await sensors();
+    if (!d || !Array.isArray(d.s)) return null;
+    const all = d.s.map(r => ({ lat: r[0], lon: r[1], t: r[2], h: r[3], p: r[4], age: r[5] })).map(s => ({ ...s, d: km(loc, s) }));
+    let r = 10, near = all.filter(s => s.d <= r);
+    if (near.length < 5) { r = 20; near = all.filter(s => s.d <= r); }
+    if (!near.length) return { n: 0, r, updated: d.updated };
+    const T = near.map(s => s.t), H = near.map(s => s.h).filter(x => x != null);
+    return { n: near.length, r, t: median(T), tmin: Math.min(...T), tmax: Math.max(...T), h: median(H), updated: d.updated };
+  }
+
+  const age = ts => { const m = Math.round((Date.now() - ts) / 6e4); return m < 2 ? 'gerade eben' : m < 60 ? 'vor ' + m + ' Min.' : 'vor ' + Math.round(m / 60) + ' Std.'; };
+
+  // Kurzzeile unter dem Kopf der Wetterseite
+  function heroLine(o) {
+    if (!o) return '';
+    const p = [];
+    if (o.dwd) p.push('<b>' + f1(o.dwd.w.temperature) + '°</b> an der DWD-Station ' + esc(o.dwd.name) + (o.dwd.dist != null ? ' (' + Math.round(o.dwd.dist) + ' km)' : ''));
+    if (o.priv && o.priv.n >= 3) p.push('<b>' + f1(o.priv.t) + '°</b> bei ' + o.priv.n + ' privaten Stationen im Umkreis von ' + o.priv.r + ' km');
+    return p.length ? '<div class="hero-meta ob-line">Gemessen: ' + p.join(', ') + '</div>' : '';
+  }
+
+  // Abschnitt „Gemessen“ mit Vergleich zur Vorhersage
+  function html(o, cons) {
+    if (!o || (!o.dwd && !(o.priv && o.priv.n))) return '';
+    const stat = (k, v, s) => '<div class="stat"><div class="k">' + k + '</div><div class="v">' + v + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') + '</div>';
+    let st = '';
+    const w = o.dwd && o.dwd.w;
+    if (w) {
+      st += stat('Temperatur', f1(w.temperature) + '°', 'DWD-Station ' + esc(o.dwd.name) + (o.dwd.dist != null ? ', ' + Math.round(o.dwd.dist) + ' km entfernt' : ''));
+      st += stat('Luftfeuchte', w.relative_humidity != null ? Math.round(w.relative_humidity) + ' %' : '–', w.dew_point != null ? 'Taupunkt ' + f1(w.dew_point) + '°' : '');
+      const ws = w.wind_speed_10 != null ? w.wind_speed_10 : w.wind_speed_30, gs = w.wind_gust_speed_10 != null ? w.wind_gust_speed_10 : w.wind_gust_speed_30;
+      const wd = w.wind_direction_10 != null ? w.wind_direction_10 : w.wind_direction_30;
+      st += stat('Wind', ws != null ? Math.round(ws) + ' km/h' : '–', [ws ? 'aus ' + dirName(wd) : '', gs != null ? 'Böen ' + Math.round(gs) + ' km/h' : ''].filter(Boolean).join(', '));
+      st += stat('Luftdruck', w.pressure_msl != null ? Math.round(w.pressure_msl) + ' hPa' : '–', 'auf Meereshöhe');
+      const pr = w.precipitation_60 != null ? w.precipitation_60 : w.precipitation_30;
+      st += stat('Regen letzte Stunde', pr != null ? f1(pr) + ' mm' : '–', w.visibility != null ? 'Sicht ' + (w.visibility >= 10000 ? Math.round(w.visibility / 1000) : f1(w.visibility / 1000)) + ' km' : '');
+    }
+    const pv = o.priv;
+    if (pv && pv.n) st += stat('Private Stationen', f1(pv.t) + '°', 'Mittel (Median) aus ' + pv.n + (pv.n === 1 ? ' Station' : ' Stationen') + ' im Umkreis von ' + pv.r + ' km' + (pv.n > 2 ? ', ' + f1(pv.tmin) + '° bis ' + f1(pv.tmax) + '°' : '') + (pv.h != null ? ', Feuchte ' + Math.round(pv.h) + ' %' : ''));
+    // Vergleich gemessen ↔ Modelle für jetzt
+    let cmp = '';
+    const meas = w ? w.temperature : pv && pv.n >= 3 ? pv.t : null;
+    if (cons && cons.now && meas != null) {
+      const fc = cons.now.T.mean, dlt = Math.round((fc - meas) * 10) / 10;
+      cmp = Math.abs(dlt) < 0.5 ? 'Die Modelle treffen die gemessene Temperatur gerade gut (' + f1(fc) + '° vorhergesagt).'
+        : 'Die Modelle liegen gerade ' + f1(Math.abs(dlt)) + '° ' + (dlt > 0 ? 'zu hoch' : 'zu niedrig') + ' (' + f1(fc) + '° vorhergesagt, ' + f1(meas) + '° gemessen).';
+      cmp = '<p class="ob-cmp">' + cmp + '</p>';
+    }
+    const when = w ? 'DWD ' + age(o.dwd.ts) : pv && pv.updated ? age(Date.parse(pv.updated)) : '';
+    return '<section class="sec ob-sec"><div class="sec-h"><h2>Gemessen</h2><span>' + when + '</span></div>' + cmp + '<div class="stats">' + st + '</div>' +
+      '<p class="ob-src">Quellen: Deutscher Wetterdienst über Bright Sky; private Stationen von <a href="https://sensor.community" target="_blank" rel="noopener">Sensor.Community</a> (ODbL), offensichtliche Ausreißer herausgefiltert.</p></section>';
+  }
+
+  window.WKObs = { load, heroLine, html, sensors };
+})();

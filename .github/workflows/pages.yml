@@ -34,6 +34,10 @@ jobs:
         run: node scripts/talsperren.mjs
         continue-on-error: true
         timeout-minutes: 3
+      - name: Private Wetterstationen von Sensor.Community holen
+        run: node scripts/sensors.mjs
+        continue-on-error: true
+        timeout-minutes: 3
       - name: Pollenflug-Gefahrenindex DWD holen
         run: node scripts/pollen.mjs
         continue-on-error: true

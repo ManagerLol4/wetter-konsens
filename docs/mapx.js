@@ -115,6 +115,14 @@
     return { type: 'FeatureCollection', features };
   });
 
+  // Private Stationen (Sensor.Community, vorgefiltert per GitHub-Ablauf)
+  const loadStations = () => cached('stations', async () => {
+    const d = await getJson('data/sensors.json?t=' + Math.floor(Date.now() / 3e5));
+    const features = (d.s || []).map(r => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [r[1], r[0]] },
+      properties: { t: r[2], h: r[3], p: r[4], age: r[5], lab: fmt(r[2], 1) + '°' } }));
+    return { type: 'FeatureCollection', features };
+  });
+
   // ---------- Popups ----------
   const STATE = { low: 'niedrig, unter mittlerem Niedrigwasser', normal: 'normal', high: 'hoch, über mittlerem Hochwasser',
     unknown: 'keine Einstufung', 'out-dated': 'Messwert veraltet', commented: 'Wert mit Anmerkung' };
@@ -130,8 +138,16 @@
       (has ? row('Füllgrad', esc(fmt(+p.pc)) + ' %') : '') + (p.date ? row('Stand', esc(when(p.date))) : '');
   }
 
+  function stationPop(p) {
+    return '<div class="mx-h">Private Wetterstation</div><div class="mx-s">Sensor.Community</div>' +
+      row('Temperatur', esc(fmt(+p.t, 1)) + ' °C') + (p.h != null && p.h !== 'null' ? row('Luftfeuchte', esc(fmt(+p.h)) + ' %') : '') +
+      (p.p != null && p.p !== 'null' ? row('Luftdruck', esc(fmt(+p.p)) + ' hPa') : '') + row('Gemessen', +p.age < 2 ? 'gerade eben' : 'vor ' + esc(String(p.age)) + ' Min.');
+  }
+
   // ---------- Overlays ----------
-  const OVERLAYS = ['gauges', 'dams'];
+  const OVERLAYS = ['gauges', 'dams', 'stations'];
+  // gleiche Farben wie die Temperaturkarte
+  const TCOL = [-20, '#7846aa', -10, '#465ad2', -4, '#4696eb', 0, '#78cdf5', 4, '#6ed7be', 8, '#8cdc78', 12, '#d2e664', 16, '#fad750', 20, '#fcaa3c', 25, '#f57337', 30, '#dc323c', 38, '#961446'];
   const DEF = {
     gauges: {
       load: loadGauges, pop: gaugePop, err: 'Pegeldaten gerade nicht erreichbar. Bitte später erneut einschalten.',
@@ -143,6 +159,18 @@
           'circle-stroke-color': '#15181d', 'circle-stroke-width': 1 } },
         { id: 'mx-gauges-lab', type: 'symbol', minzoom: 8,
           layout: { 'text-field': ['get', 'lab'], 'text-font': FONT, 'text-size': 11, 'text-offset': [0, 0.9], 'text-anchor': 'top', 'text-padding': 4 },
+          paint: { 'text-color': '#e6ebef', 'text-halo-color': 'rgba(8,12,22,.9)', 'text-halo-width': 1.3 } },
+      ],
+    },
+    stations: {
+      load: loadStations, pop: stationPop, err: 'Stationsdaten gerade nicht erreichbar. Bitte später erneut einschalten.',
+      layers: () => [
+        { id: 'mx-stations', type: 'circle', paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 2.5, 9, 6, 11, 8],
+          'circle-color': ['interpolate', ['linear'], ['get', 't'], ...TCOL],
+          'circle-opacity': 0.95, 'circle-stroke-color': '#15181d', 'circle-stroke-width': 1 } },
+        { id: 'mx-stations-lab', type: 'symbol', minzoom: 9,
+          layout: { 'text-field': ['get', 'lab'], 'text-font': FONT, 'text-size': 11, 'text-offset': [0, 0.9], 'text-anchor': 'top', 'text-padding': 3 },
           paint: { 'text-color': '#e6ebef', 'text-halo-color': 'rgba(8,12,22,.9)', 'text-halo-width': 1.3 } },
       ],
     },

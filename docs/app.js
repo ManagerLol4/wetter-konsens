@@ -4,7 +4,7 @@
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmt = WK.fmt;
-  const S = { locs: [], settings: {}, active: null, data: {}, openDay: null, loading: {}, view: 'weather' };
+  const S = { locs: [], settings: {}, active: null, data: {}, openDay: null, loading: {}, view: 'weather', obs: {} };
   let swReg = null, mapReady = false;
 
   // Temperaturskala wie auf Wetterkarten: kalt violett/blau, mild grün, warm gelb/orange, heiß rot
@@ -171,10 +171,26 @@
     }
     const cons = WK.consensus(data);
     const evs = WK.events({ ...loc, name: locName(loc) }, data, cons, S.settings);
-    v.innerHTML = '<div class="wx">' + heroHtml(loc, data, cons) + '<div class="wrap">' + warnStrip(evs) + hoursHtml(cons) + extra('dryHtml', cons) + todayHtml(cons) + extra('sunHtml', cons, { ...loc, name: locName(loc) }) + daysHtml(cons) + extra('favHtml', cons, WK.SOURCES, S.settings.favorites || []) +
+    v.innerHTML = '<div class="wx">' + heroHtml(loc, data, cons) + '<div class="wrap">' + warnStrip(evs) + hoursHtml(cons) + extra('dryHtml', cons) + todayHtml(cons) + obsHtml(loc, cons) + extra('sunHtml', cons, { ...loc, name: locName(loc) }) + daysHtml(cons) + extra('favHtml', cons, WK.SOURCES, S.settings.favorites || []) +
       (S.settings.extended ? extra('spaghettiHtml', cons, WK.SOURCES, S.settings.favorites || []) : '') + sourcesHtml(data) +
       '</div></div><div class="foot">Daten von <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0), <a href="https://api.met.no" target="_blank" rel="noopener">MET Norway</a> und dem DWD über <a href="https://brightsky.dev" target="_blank" rel="noopener">Bright Sky</a></div>';
   }
+
+  // Gemessene Werte (DWD-Station, private Stationen): nachladen und dann die Seite neu zeichnen
+  const obsBusy = {};
+  function obsHtml(loc, cons) {
+    if (!window.WKObs) return '';
+    const o = S.obs[loc.id];
+    if ((!o || Date.now() - o.at > 10 * 6e4) && !obsBusy[loc.id]) {
+      obsBusy[loc.id] = true;
+      WKObs.load(loc).then(r => {
+        S.obs[loc.id] = r;
+        if (S.view === 'weather' && S.active === loc.id) keepScroll(renderWeather);
+      }).finally(() => { obsBusy[loc.id] = false; });
+    }
+    return o ? WKObs.html(o, cons) : '';
+  }
+  function keepScroll(fn) { const y = window.scrollY; fn(); window.scrollTo(0, y); }
 
   function heroHtml(loc, data, cons) {
     const h = cons.now, today = cons.daily[0];
@@ -194,6 +210,7 @@
       (today ? '<div class="hl">Heute ' + fmt(today.Tn.mean) + '° bis ' + fmt(today.Tx.mean) + '°</div>' : '') + '</div></div>' +
       '<p class="hero-line">' + esc(line) + '</p>' +
       '<div class="hero-meta"><b>' + h.n + ' Quellen</b> sagen gerade ' + fmt(h.T.min) + '° bis ' + fmt(h.T.max) + '°, ' + (age < 1 ? 'eben aktualisiert' : 'Stand vor ' + age + ' Min.') + '</div>' +
+      (window.WKObs && S.obs[loc.id] ? WKObs.heroLine(S.obs[loc.id]) : '') +
       plumeHtml(cons) + '</div>';
   }
 

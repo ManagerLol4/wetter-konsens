@@ -22,7 +22,7 @@
     { id: 'sat', label: 'Satellit', ext: true },
     { id: 'warn', label: 'Warngebiete', ext: true },
   ];
-  const OVERLAYS = [{ id: 'gauges', label: 'Pegel' }, { id: 'dams', label: 'Talsperren' }];
+  const OVERLAYS = [{ id: 'stations', label: 'Messstationen' }, { id: 'gauges', label: 'Pegel' }, { id: 'dams', label: 'Talsperren' }];
   const WIND_MODELS = ['icon_seamless', 'ecmwf_ifs025', 'gfs_seamless'];
 
   let map, el, mode = copt.mode || 'radar', frames = [], idx = -1, timer = null, owned = [], hour = 0, refreshT = null, gridReq = 0;
@@ -84,7 +84,7 @@
       attributionControl: false, dragRotate: false, pitchWithRotate: false, maxZoom: 11, minZoom: 2,
     });
     map.touchZoomRotate.disableRotation();
-    if (!copt.compact) map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Wetter: DWD, RainViewer, EUMETSAT, Open-Meteo, WSV' }), 'bottom-left');
+    if (!copt.compact) map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Wetter: DWD, RainViewer, EUMETSAT, Open-Meteo, WSV, Sensor.Community (ODbL)' }), 'bottom-left');
     map.on('load', () => {
       const at = el.querySelector('.maplibregl-ctrl-attrib');
       if (at) at.classList.remove('maplibregl-compact-show');
