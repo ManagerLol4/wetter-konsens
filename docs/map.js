@@ -2,17 +2,32 @@
    Wetter-Ebenen liegen UNTER Grenzen und Ortsnamen, damit man sich gut orientieren kann. */
 (function () {
   'use strict';
-  const GRID_MODELS = ['icon_seamless', 'ecmwf_ifs025', 'gfs_seamless', 'gem_seamless', 'meteofrance_seamless', 'ukmo_seamless'];
-  const MODES = [
-    { id: 'radar', label: 'Regenradar', icon: '' },
-    { id: 'temp', label: 'Temperatur', icon: '' },
-    { id: 'lightning', label: 'Blitze', icon: '' },
-  ];
+  // Gemeinsam für alle Karten (bis zu 4 in der Vierfach-Ansicht): Datencaches, damit nichts doppelt abgerufen wird
+  const gridCache = new Map(), pending = new Map();
+  let bsOut = null, bsData = null, bsLoading = null, euIndex = null, cacheLoaded = false, saveT = null, mapxP = null;
+  // Zusatzebenen (Satellit, Warngebiete, Pegel, Talsperren) aus mapx.js, bei Bedarf nachgeladen
+  const loadMapX = () => window.WKMapX ? Promise.resolve() : mapxP || (mapxP = new Promise(res => {
+    const sc = document.createElement('script'); sc.src = 'mapx.js'; sc.onload = res; sc.onerror = res; document.head.appendChild(sc);
+  }));
 
-  let map, el, mode = 'radar', frames = [], idx = -1, timer = null, owned = [], hour = 0, refreshT = null, gridReq = 0;
-  let BEFORE = null; // Wetter-Ebenen werden vor dieser Ebene (Grenzen) eingefügt
-  const gridCache = new Map();
-  let lastGrid = null;
+  function create(copt) {
+  copt = copt || {};
+  const GRID_MODELS = ['icon_seamless', 'ecmwf_ifs025', 'gfs_seamless', 'gem_seamless', 'meteofrance_seamless', 'ukmo_seamless'];
+  // ext: nur mit „Erweiterte Anzeige“
+  const MODES = [
+    { id: 'radar', label: 'Regenradar' },
+    { id: 'temp', label: 'Temperatur' },
+    { id: 'wind', label: 'Wind', ext: true },
+    { id: 'lightning', label: 'Blitze' },
+    { id: 'sat', label: 'Satellit', ext: true },
+    { id: 'warn', label: 'Warngebiete', ext: true },
+  ];
+  const OVERLAYS = [{ id: 'gauges', label: 'Pegel' }, { id: 'dams', label: 'Talsperren' }];
+  const WIND_MODELS = ['icon_seamless', 'ecmwf_ifs025', 'gfs_seamless'];
+
+  let map, el, mode = copt.mode || 'radar', frames = [], idx = -1, timer = null, owned = [], hour = 0, refreshT = null, gridReq = 0;
+  let BEFORE = null, PLACEBEFORE = null; // Wetter-Ebenen vor den Grenzen, Pegel/Talsperren vor den Ortsnamen
+  let lastGrid = null, PLACES = null; const ovOn = new Set();
   const $ = s => el.querySelector(s);
 
   // ---------- Projektion ----------
@@ -45,37 +60,58 @@
     if (H - top - bottom < 160) bottom = Math.max(20, H - top - 160);
     map.fitBounds([[c[1] - dLon, c[0] - dLat], [c[1] + dLon, c[0] + dLat]], { padding: { top, bottom, left: 12, right: 12 }, duration: animate ? 800 : 0, maxZoom: 9 });
   }
+  const modeList = () => MODES.filter(m => !m.ext || opts.extended);
+  function modesHtml() {
+    if (copt.compact) return '<label class="map-sel"><span class="sr">Kartenart</span><select>' + modeList().map(m => '<option value="' + m.id + '"' + (m.id === mode ? ' selected' : '') + '>' + m.label + '</option>').join('') + '</select></label>';
+    return modeList().map(m => '<button data-mode="' + m.id + '"' + (m.id === mode ? ' class="on"' : '') + '>' + m.label + '</button>').join('') +
+      (opts.extended ? '<span class="map-sep"></span>' + OVERLAYS.map(o => '<button data-ov="' + o.id + '" aria-pressed="' + ovOn.has(o.id) + '"' + (ovOn.has(o.id) ? ' class="ov on"' : ' class="ov"') + '>' + o.label + '</button>').join('') +
+        '<span class="map-sep"></span><button data-quad>Vierfach</button>' : '');
+  }
+  function renderModes() { const m = el && el.querySelector('.map-modes'); if (m) m.innerHTML = modesHtml(); }
   function init(container, center, places, local) {
     el = container;
+    PLACES = places || [];
+    el.classList.toggle('map-compact', !!copt.compact);
     el.innerHTML =
-      '<div id="mapBox"></div>' +
-      '<div class="map-modes">' + MODES.map(m => '<button data-mode="' + m.id + '">' + m.label + '</button>').join('') + '</div>' +
-      '<button class="map-home" title="Zu meinem Ort" aria-label="Zu meinem Ort"><svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg></button>' +
+      (copt.compact ? '<div class="mapbox"></div>' : '<div id="mapBox"></div>') +
+      '<div class="map-modes">' + modesHtml() + '</div>' +
+      (copt.compact ? '' : '<button class="map-home" title="Zu meinem Ort" aria-label="Zu meinem Ort"><svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg></button>') +
       '<div class="map-panel"><div class="map-time"><button class="play" aria-label="Abspielen">▶</button>' +
       '<div class="tl"><input type="range" min="0" max="0" value="0"><div class="ticks"></div></div><span class="tlabel"></span></div>' +
       '<div class="jumps"></div><div class="legend"></div><div class="map-note"></div><a class="km-link" href="https://kachelmannwetter.com/de/regenradar" target="_blank" rel="noopener">Bei Kachelmannwetter ansehen ↗</a></div>';
     map = new maplibregl.Map({
-      container: $('#mapBox'), style: 'https://tiles.openfreemap.org/styles/dark', center: [center[1], center[0]], zoom: 5.4,
+      container: $('#mapBox, .mapbox'), style: 'https://tiles.openfreemap.org/styles/dark', center: [center[1], center[0]], zoom: 5.4,
       attributionControl: false, dragRotate: false, pitchWithRotate: false, maxZoom: 11, minZoom: 2,
     });
     map.touchZoomRotate.disableRotation();
-    map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Wetter: DWD, RainViewer, EUMETSAT, Open-Meteo' }), 'bottom-left');
+    if (!copt.compact) map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Wetter: DWD, RainViewer, EUMETSAT, Open-Meteo, WSV' }), 'bottom-left');
     map.on('load', () => {
       const at = el.querySelector('.maplibregl-ctrl-attrib');
       if (at) at.classList.remove('maplibregl-compact-show');
       styleBase();
       addPlaces(places || []);
-      if (local) viewAround(init.center, false); // mit Ort: ca. 100 km Umkreis; ohne: ganz Deutschland
+      if (copt.view) map.jumpTo(copt.view);
+      else if (local) viewAround(init.center, false); // mit Ort: ca. 100 km Umkreis; ohne: ganz Deutschland
       setMode(mode);
+      for (const o of ovOn) applyOverlay(o, true);
+      if (copt.onReady) copt.onReady(api);
     });
-    el.querySelector('.map-modes').onclick = e => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); };
-    $('.map-home').onclick = () => viewAround(init.center, true);
-    // Ort-Knopf immer knapp über dem Panel halten (Panel-Höhe ändert sich je nach Text)
-    { const pn = el.querySelector('.map-panel'), hb = el.querySelector('.map-home'); const place = () => { hb.style.bottom = (el.clientHeight - pn.offsetTop + 12) + 'px'; }; place(); if (window.ResizeObserver) new ResizeObserver(place).observe(pn); }
+    const mm = el.querySelector('.map-modes');
+    mm.onclick = e => {
+      const b = e.target.closest('[data-mode]'); if (b) return setMode(b.dataset.mode);
+      const o = e.target.closest('[data-ov]'); if (o) return toggleOverlay(o.dataset.ov);
+      if (e.target.closest('[data-quad]') && opts.onQuad) opts.onQuad();
+    };
+    mm.onchange = e => { if (e.target.tagName === 'SELECT') setMode(e.target.value); };
+    if (!copt.compact) {
+      $('.map-home').onclick = () => viewAround(init.center, true);
+      // Ort-Knopf immer knapp über dem Panel halten (Panel-Höhe ändert sich je nach Text)
+      const pn = el.querySelector('.map-panel'), hb = el.querySelector('.map-home'); const place = () => { hb.style.bottom = (el.clientHeight - pn.offsetTop + 12) + 'px'; }; place(); if (window.ResizeObserver) new ResizeObserver(place).observe(pn);
+    }
     $('.play').onclick = togglePlay;
     $('input[type=range]').oninput = e => { stop(); show(+e.target.value); };
     $('.jumps').onclick = e => { const b = e.target.closest('[data-i]'); if (b) { stop(); show(+b.dataset.i); } };
-    map.on('moveend', () => { if (mode === 'temp' || mode === 'radar') loadGrid(); });
+    map.on('moveend', () => { if (mode === 'temp' || mode === 'radar' || mode === 'wind') loadGrid(); });
     init.center = center;
   }
 
@@ -83,6 +119,7 @@
   function styleBase() {
     const L = map.getStyle().layers;
     BEFORE = (L.find(l => /^boundary/.test(l.id)) || L.find(l => l.type === 'symbol') || {}).id;
+    PLACEBEFORE = (L.find(l => l.type === 'symbol' && /^place_/.test(l.id)) || {}).id || 'places-dot';
     const set = (id, p, v) => { if (map.getLayer(id)) try { map.setPaintProperty(id, p, v); } catch (e) {} };
     // neutrales Grau statt Blau, damit Regenfarben deutlich hervorstechen
     set('background', 'background-color', '#24272d');
@@ -136,17 +173,22 @@
 
   async function setMode(m) {
     mode = m;
-    el.querySelectorAll('.map-modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+    el.querySelectorAll('.map-modes [data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+    const sel = el.querySelector('.map-modes select'); if (sel) sel.value = m;
     const km = el.querySelector('.km-link'); if (km) km.href = 'https://kachelmannwetter.com/de/' + (m === 'lightning' ? 'blitze' : 'regenradar');
     clear();
-    $('.map-time').style.display = m === 'lightning' ? 'none' : 'flex';
+    const still = m === 'lightning' || m === 'sat' || m === 'warn';
+    $('.map-time').style.display = still ? 'none' : 'flex';
+    el.classList.toggle('map-still', still);
     note('Lädt …');
     legend();
     try {
       if (m === 'radar') await radar();
       else if (m === 'lightning') lightning();
+      else if (m === 'sat' || m === 'warn') await extRaster(m);
       else { hour = 0; setupRange(48, null); await loadGrid(); }
     } catch (e) { note('Karte nicht verfügbar: ' + e.message); }
+    if (copt.onMode) copt.onMode(m);
   }
   const note = t => { $('.map-note').textContent = t; };
 
@@ -166,7 +208,7 @@
     };
   })();
   const BS_BOX = { w: 1.4, e: 18.8, s: 45.6, n: 55.9 };
-  let bsOut = null, bsData = null, bsPromise = null;
+  let bsPromise = null;
   function makeLut() {
     const y0 = mercY(BS_BOX.s), y1 = mercY(BS_BOX.n);
     const W = 900, H = Math.round(W * (y1 - y0) / ((BS_BOX.e - BS_BOX.w) * D2R));
@@ -192,6 +234,11 @@
   })();
   async function loadBs() {
     if (bsData && Date.now() - bsData.at < 4 * 6e4) return bsData;
+    if (bsLoading) return bsLoading;
+    bsLoading = loadBs2().finally(() => { bsLoading = null; });
+    return bsLoading;
+  }
+  async function loadBs2() {
     const now = Date.now();
     const j = await fetch('https://api.brightsky.dev/radar?format=compressed&date=' + new Date(now - 25 * 6e4).toISOString() + '&last_date=' + new Date(now + 3 * 36e5).toISOString())
       .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
@@ -271,7 +318,6 @@
     ['d926c7', [150, 40, 220]], ['fe0000', [150, 40, 220]], ['a00000', [150, 40, 220]], ['606060', [150, 40, 220]]]
     .map(([h, c]) => [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), c]);
   // Vorgeladene Bilder (GitHub-Ablauf, schnell); fehlt eins, direkt beim DWD fragen
-  let euIndex = null;
   const loadEuIndex = () => euIndex || (euIndex = fetch('data/icon/index.json?t=' + Math.floor(Date.now() / 3e5))
     .then(r => r.ok ? r.json() : null).catch(() => null));
   async function euSrcUrl(ts) {
@@ -301,11 +347,26 @@
   // Bild zeichnen: Form aus ICON-EU, Stärke innerhalb der untersten Stufe und Sicherheit aus dem
   // Durchschnitt der 6 Modelle (blasser, wo nur wenige Modelle Regen erwarten).
   let gridVer = 0;
-  const opts = { euOnly: false }; // Einstellung „Prognose nur aus ICON-EU“
+  const opts = { euOnly: false, extended: !!copt.extended, onQuad: null }; // euOnly: Einstellung „Prognose nur aus ICON-EU“
   function setOptions(o) {
-    const before = opts.euOnly;
+    const before = opts.euOnly, ext = opts.extended;
     Object.assign(opts, o || {});
     if (before !== opts.euOnly && map) euGridChanged();
+    if (ext !== opts.extended && el) {
+      if (!opts.extended) { for (const id of [...ovOn]) { ovOn.delete(id); applyOverlay(id, false); } if (MODES.find(m => m.id === mode).ext) setMode('radar'); }
+      renderModes();
+    }
+  }
+  // Vierfach-Ansicht: Zeitpunkt von außen setzen (nächstes vorhandenes Bild bzw. Modellstunde)
+  function setTime(ts) {
+    if (!map || mode === 'lightning' || mode === 'sat' || mode === 'warn') return;
+    if (frames.length) {
+      let best = 0; frames.forEach((f, i) => { if (Math.abs(f.ts - ts) < Math.abs(frames[best].ts - ts)) best = i; });
+      if (best !== idx) show(best);
+    } else {
+      const h = Math.max(0, Math.min(47, Math.round((ts - Date.now()) / 36e5)));
+      if (h !== hour) show(h);
+    }
   }
   function renderEu(f) {
     const { W, H, cls } = f.eu;
@@ -314,7 +375,7 @@
     if (g) {
       Pg = new Float32Array(g.pts.length); Sg = new Float32Array(g.pts.length);
       g.pts.forEach((p, k) => {
-        const d = gridCache.get(p.key), i = d ? Math.min(f.hour, d.P.length - 1) : 0;
+        const d = cached(DS.tp, p), i = d ? Math.min(f.hour, d.P.length - 1) : 0;
         Pg[k] = d && d.P[i] != null ? d.P[i] : NaN; Sg[k] = d && d.S[i] != null ? d.S[i] : NaN;
       });
       const y0 = mercY(EU_BOX.n), y1 = mercY(EU_BOX.s);
@@ -456,7 +517,7 @@
     if (timer) { const nx = frames[(i + 1) % frames.length]; ensureRv(nx); ensureBs(nx); }
   }
   function gridVis(on) {
-    for (const id of ['grid', 'gridlab']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+    for (const id of ['grid', 'gridlab', 'gridarr']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
   }
   function label(f, override) {
     let sub = f.model ? (f.dwdLayer ? 'ICON-EU · +' : 'Modelle · +') + f.hour + ' h' : f.fc ? 'Radar-Vorhersage' : rel(f.ts);
@@ -477,6 +538,29 @@
     timer = setInterval(step, frames.length ? 700 : 1000);
   }
   function stop() { clearInterval(timer); timer = null; if (el) $('.play').textContent = '▶'; }
+
+  // ---------- Satellit, Warngebiete (mapx.js) ----------
+  async function extRaster(m) {
+    await loadMapX();
+    if (mode !== m) return;
+    if (!window.WKMapX) { note('Diese Kartenart konnte nicht geladen werden. Prüfe die Internetverbindung.'); return; }
+    owned.push(...(WKMapX.addRaster(map, m, BEFORE) || []));
+    $('.legend').innerHTML = WKMapX.legendHtml(m) || '';
+    note(WKMapX.note(m) || '');
+    refreshT = setTimeout(() => { if (mode === m) setMode(m); }, 10 * 6e4);
+  }
+  // ---------- Pegel, Talsperren als Punkte über dem Wetter ----------
+  function toggleOverlay(id) {
+    const on = !ovOn.has(id);
+    on ? ovOn.add(id) : ovOn.delete(id);
+    el.querySelectorAll('[data-ov="' + id + '"]').forEach(b => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    applyOverlay(id, on);
+  }
+  async function applyOverlay(id, on) {
+    if (!map || !map.isStyleLoaded()) return;
+    await loadMapX();
+    if (window.WKMapX) try { await WKMapX.setOverlay(map, id, on, PLACEBEFORE); } catch (e) { console.warn('overlay', e); }
+  }
 
   // ---------- Blitze ----------
   function lightning() {
@@ -513,7 +597,6 @@
 
   // Modelldaten: gleichzeitig in Paketen abrufen, sofort zeichnen sobald ein Paket da ist,
   // und 30 Min. lang auch über App-Neustarts hinweg merken.
-  let cacheLoaded = false, saveT = null;
   async function loadCache() {
     if (cacheLoaded || !window.WK) return; cacheLoaded = true;
     const c = await WK.load('gridCache', null);
@@ -529,35 +612,48 @@
       WK.save('gridCache', out);
     }, 1500);
   }
-  const gridVisible = () => mode === 'temp' || (mode === 'radar' && frames[idx] && frames[idx].model && !frames[idx].dwdLayer);
+  const gridVisible = () => mode === 'temp' || mode === 'wind' || (mode === 'radar' && frames[idx] && frames[idx].model && !frames[idx].dwdLayer);
+  // Datensätze: tp = Temperatur + Regen (6 Modelle), w = Wind (3 Modelle)
+  const DS = {
+    tp: { pre: '', vars: 'temperature_2m,precipitation', models: GRID_MODELS, reduce: h => reduce(h) },
+    w: { pre: 'w|', vars: 'wind_speed_10m,wind_direction_10m,wind_gusts_10m', models: WIND_MODELS, reduce: h => reduceWind(h) },
+  };
+  const gk = (ds, p) => ds.pre + p.key;
+  const cached = (ds, p) => gridCache.get(gk(ds, p));
   async function loadGrid() {
     await loadCache();
-    const my = ++gridReq;
+    const my = ++gridReq, ds = mode === 'wind' ? DS.w : DS.tp;
     const g = gridSpec();
     const fresh = Date.now() - 30 * 6e4, hourStart = Math.floor(Date.now() / 36e5) * 3600;
-    const missing = g.pts.filter(p => { const c = gridCache.get(p.key); return !c || c.at < fresh || c.times[0] !== hourStart; });
+    const stale = p => { const c = cached(ds, p); return !c || c.at < fresh || c.times[0] !== hourStart; };
+    const missing = g.pts.filter(p => stale(p) && !pending.has(gk(ds, p)));
+    const waits = [...new Set(g.pts.map(p => pending.get(gk(ds, p))).filter(Boolean))];
     lastGrid = g;
     euGridChanged();
     if (gridVisible()) paintGrid();
-    if (!missing.length) { if (mode === 'temp') noteTemp(); return; }
-    if (mode === 'temp') note('Lade Durchschnitt aus ' + GRID_MODELS.length + ' Wettermodellen …');
+    if (!missing.length && !waits.length) { gridNote(); return; }
+    if (mode === 'temp' || mode === 'wind') note('Lade Durchschnitt aus ' + ds.models.length + ' Wettermodellen …');
     const chunks = [];
     for (let k = 0; k < missing.length; k += 40) chunks.push(missing.slice(k, k + 40));
     let failed = null;
-    await Promise.all(chunks.map(async chunk => {
+    const jobs = chunks.map(chunk => {
       const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + chunk.map(p => p.lat).join(',') + '&longitude=' + chunk.map(p => p.lon).join(',') +
-        '&hourly=temperature_2m,precipitation&models=' + GRID_MODELS.join(',') + '&forecast_hours=49&timeformat=unixtime&timezone=GMT';
-      try {
+        '&hourly=' + ds.vars + '&models=' + ds.models.join(',') + '&forecast_hours=49&timeformat=unixtime&timezone=GMT';
+      const pr = (async () => {
         const j = await fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
-        (Array.isArray(j) ? j : [j]).forEach((loc, q) => gridCache.set(chunk[q].key, { at: Date.now(), ...reduce(loc.hourly) }));
-        if (my === gridReq) { euGridChanged(); if (gridVisible()) paintGrid(); }
-      } catch (e) { failed = e; }
-    }));
+        (Array.isArray(j) ? j : [j]).forEach((loc, q) => gridCache.set(gk(ds, chunk[q]), { at: Date.now(), ...ds.reduce(loc.hourly) }));
+      })();
+      chunk.forEach(p => pending.set(gk(ds, p), pr));
+      pr.finally(() => chunk.forEach(p => { if (pending.get(gk(ds, p)) === pr) pending.delete(gk(ds, p)); })).catch(() => {});
+      return pr;
+    });
+    await Promise.all([...jobs, ...waits].map(pr => pr.then(() => { if (my === gridReq) { euGridChanged(); if (gridVisible()) paintGrid(); } }, e => { failed = e; })));
     if (my !== gridReq) return;
     saveCache();
-    if (failed && mode === 'temp') note('Ein Teil der Modelldaten fehlt gerade (' + failed.message + '). Bitte gleich nochmal versuchen.');
-    else if (mode === 'temp') noteTemp();
+    if (failed && (mode === 'temp' || mode === 'wind')) note('Ein Teil der Modelldaten fehlt gerade (' + failed.message + '). Bitte gleich nochmal versuchen.');
+    else gridNote();
   }
+  function gridNote() { if (mode === 'temp') noteTemp(); else if (mode === 'wind') note('Wind in 10 m Höhe, Durchschnitt aus ICON (DWD), ECMWF und GFS. Pfeile zeigen, wohin der Wind weht, die Zahl ist die Geschwindigkeit in km/h. Regler = Stunden ab jetzt.'); }
   const noteTemp = () => note('Durchschnitt aus ' + GRID_MODELS.length + ' Modellen: ICON (DWD), ECMWF, GFS, GEM, Météo-France, UK Met Office · Regler = Stunden ab jetzt.');
   function reduce(h) {
     const start = Math.floor(Date.now() / 36e5) * 3600;
@@ -575,6 +671,23 @@
     return { times, T, P, S };
   }
 
+  function reduceWind(h) {
+    const start = Math.floor(Date.now() / 36e5) * 3600;
+    const i0 = Math.max(0, h.time.findIndex(t => t >= start));
+    const W = [], D = [], G = [], times = [];
+    for (let i = i0; i < i0 + 48 && i < h.time.length; i++) {
+      let u = 0, v = 0, ws = 0, n = 0, gs = 0, gn = 0;
+      for (const m of WIND_MODELS) {
+        const s = (h['wind_speed_10m_' + m] || [])[i], d = (h['wind_direction_10m_' + m] || [])[i], g = (h['wind_gusts_10m_' + m] || [])[i];
+        if (s != null && d != null) { ws += s; n++; u += s * Math.sin(d * D2R); v += s * Math.cos(d * D2R); }
+        if (g != null) { gs += g; gn++; }
+      }
+      times.push(h.time[i]); W.push(n ? Math.round(ws / n) : null); G.push(gn ? Math.round(gs / gn) : null);
+      D.push(n ? Math.round((Math.atan2(u, v) * R2D + 360) % 360) : null);
+    }
+    return { times, W, D, G };
+  }
+
   // Regen aus den Modellen: Werte fein interpolieren und erst dann einfärben → klare Regengebiete
   // mit Kanten wie beim Radar statt verwaschener Schleier. Schwacher oder nur von einzelnen
   // Modellen erwarteter Regen wird abgeschwächt und fällt unter die Anzeigeschwelle.
@@ -582,7 +695,7 @@
     const F = new Float32Array(g.cols * g.rows);
     let ts = null;
     g.pts.forEach((p, k) => {
-      const d = gridCache.get(p.key);
+      const d = cached(DS.tp, p);
       if (!d) { F[k] = NaN; return; }
       const i = Math.min(hour, d.P.length - 1); ts = ts || d.times[i] * 1000;
       const v = d.P[i] || 0, sh = d.S[i] || 0;
@@ -621,6 +734,7 @@
 
   function paintGrid() {
     const g = lastGrid; if (!g) return;
+    if (mode === 'wind') return paintWind(g);
     if (mode !== 'temp') return paintRain(g);
     const cv = document.createElement('canvas'); cv.width = g.cols; cv.height = g.rows;
     const ctx = cv.getContext('2d'), img = ctx.createImageData(g.cols, g.rows);
@@ -628,7 +742,7 @@
     let ts = null;
     const every = Math.max(1, Math.round(Math.sqrt(g.pts.length / 60)));
     g.pts.forEach((p, k) => {
-      const d = gridCache.get(p.key); if (!d) return;
+      const d = cached(DS.tp, p); if (!d) return;
       const i = Math.min(hour, d.T.length - 1); ts = ts || d.times[i] * 1000;
       let c = null, a = 0, txt = '';
       if (mode === 'temp') {
@@ -647,6 +761,44 @@
     if (ts && mode === 'temp') $('.tlabel').innerHTML = (hour === 0 ? 'Jetzt' : timeStr(ts)) + '<small class="' + (hour ? 'fc' : '') + '">' + (hour ? 'in ' + hour + ' Std.' : 'Modell-Durchschnitt') + '</small>';
   }
   function paintRain(g) { putGrid(g, rainCanvas(g).cv, []); }
+  const WSTOPS = [[0, [70, 90, 130]], [10, [70, 140, 200]], [20, [80, 195, 170]], [30, [150, 215, 100]], [40, [235, 215, 80]], [55, [250, 150, 60]], [75, [235, 70, 60]], [100, [180, 40, 160]]];
+  function paintWind(g) {
+    const cv = document.createElement('canvas'); cv.width = g.cols; cv.height = g.rows;
+    const ctx = cv.getContext('2d'), img = ctx.createImageData(g.cols, g.rows), arrows = [];
+    const every = Math.max(1, Math.round(Math.sqrt(g.pts.length / 70)));
+    let ts = null;
+    g.pts.forEach((p, k) => {
+      const d = cached(DS.w, p); if (!d) return;
+      const i = Math.min(hour, d.W.length - 1), w = d.W[i]; ts = ts || d.times[i] * 1000;
+      if (w == null) return;
+      const c = ramp(WSTOPS, w); img.data.set([c[0], c[1], c[2], 150], k * 4);
+      const row = Math.floor(k / g.cols), col = k % g.cols;
+      if (row % every === 0 && col % every === 0 && d.D[i] != null)
+        arrows.push({ type: 'Feature', properties: { r: (d.D[i] + 180) % 360, s: Math.min(1.1, 0.5 + w / 60), t: String(w) }, geometry: { type: 'Point', coordinates: [(g.i0 + col + 0.5) * g.s, p.lat] } });
+    });
+    ctx.putImageData(img, 0, 0);
+    putGrid(g, cv, []);
+    putArrows(arrows);
+    if (ts) $('.tlabel').innerHTML = (hour === 0 ? 'Jetzt' : timeStr(ts)) + '<small class="' + (hour ? 'fc' : '') + '">' + (hour ? 'in ' + hour + ' Std.' : 'Modell-Durchschnitt') + '</small>';
+  }
+  function putArrows(features) {
+    if (!map.hasImage('wk-arrow')) {
+      const n = 32, cv = document.createElement('canvas'); cv.width = cv.height = n;
+      const c = cv.getContext('2d'); c.strokeStyle = '#fff'; c.fillStyle = '#fff'; c.lineWidth = 3; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(16, 28); c.lineTo(16, 7); c.stroke();
+      c.beginPath(); c.moveTo(16, 3); c.lineTo(9, 13); c.lineTo(23, 13); c.closePath(); c.fill();
+      map.addImage('wk-arrow', c.getImageData(0, 0, n, n), { sdf: true });
+    }
+    const geo = { type: 'FeatureCollection', features };
+    if (map.getSource('gridarr')) return map.getSource('gridarr').setData(geo);
+    map.addSource('gridarr', { type: 'geojson', data: geo });
+    map.addLayer({ id: 'gridarr', type: 'symbol', source: 'gridarr', layout: {
+      'icon-image': 'wk-arrow', 'icon-rotate': ['get', 'r'], 'icon-rotation-alignment': 'map', 'icon-size': ['get', 's'], 'icon-allow-overlap': true,
+      'text-field': ['get', 't'], 'text-font': ['Noto Sans Bold'], 'text-size': 11, 'text-offset': [0, 1.5], 'text-optional': true },
+      paint: { 'icon-color': '#ffffff', 'icon-halo-color': 'rgba(0,0,0,.6)', 'icon-halo-width': 1, 'text-color': '#ffffff', 'text-halo-color': 'rgba(0,0,0,.6)', 'text-halo-width': 1.2,
+        'text-opacity': ['step', ['zoom'], 0, 6, 1] } }, BEFORE);
+    owned.push('gridarr');
+  }
   function putGrid(g, cv, labels) {
     const coords = [[g.i0 * g.s, latOf((g.j1 + 1) * g.sy)], [(g.i1 + 1) * g.s, latOf((g.j1 + 1) * g.sy)], [(g.i1 + 1) * g.s, latOf(g.j0 * g.sy)], [g.i0 * g.s, latOf(g.j0 * g.sy)]];
     const url = cv.toDataURL();
@@ -670,9 +822,76 @@
     const lg = $('.legend');
     const bar = (l, cols, r) => '<span>' + l + '</span><i style="background:linear-gradient(90deg,' + cols.join(',') + ')"></i><span>' + r + '</span>';
     if (mode === 'temp') lg.innerHTML = bar('−10°', [-10, -4, 0, 4, 8, 12, 16, 20, 25, 30].map(t => rgb(ramp(TSTOPS, t))), '30°');
+    else if (mode === 'wind') lg.innerHTML = bar('0', [0, 10, 20, 30, 40, 55, 75, 100].map(w => rgb(ramp(WSTOPS, w))), '100 km/h');
+    else if (mode === 'sat' || mode === 'warn') lg.innerHTML = '';
     else if (mode === 'lightning') lg.innerHTML = bar('einzelne', ['#ffe066', '#ff9f1c', '#e63946', '#9d0208'], 'viele Blitze');
     else lg.innerHTML = bar('leicht', ['#8ce696', '#2fb84a', '#1e9632', '#f0e040', '#ffa020', '#ff2a2a', '#c020b0'], 'stark');
   }
 
-  window.WKMap = { init, invalidate, setPlaces, setOptions, get map() { return map; }, get state() { return { idx, frames: frames.map(f => ({ t: new Date(f.ts).toISOString().slice(11, 16), fc: f.fc, model: !!f.model, rv: f.rvLayer, dwd: f.dwdLayer, bsF: !!f.bsFailed, bsNone: !!f.bsNone })) }; } };
+  const api = { init, invalidate, setPlaces, setOptions, setMode, setTime, destroy() { stop(); clearTimeout(refreshT); if (map) map.remove(); map = null; },
+    get mode() { return mode; }, get map() { return map; }, get state() { return { idx, frames: frames.map(f => ({ t: new Date(f.ts).toISOString().slice(11, 16), fc: f.fc, model: !!f.model, rv: f.rvLayer, dwd: f.dwdLayer, bsF: !!f.bsFailed, bsNone: !!f.bsNone })) }; } };
+  return api;
+  }
+
+  // ---------- Vierfach-Ansicht: vier Karten, gleicher Ausschnitt, gemeinsame Zeit ----------
+  let quadInst = [];
+  function quad(box, center, places, o) {
+    o = o || {};
+    closeQuad();
+    const main = window.WKMap && WKMap.map, view = main ? { center: main.getCenter(), zoom: main.getZoom() } : null;
+    const modes = o.modes || ['radar', 'temp', 'wind', 'sat'];
+    // Zeitpunkte: alle 15 Min. von −2 bis +2 Std., danach stündlich bis +48 Std.
+    const now = Date.now(), q = 15 * 6e4, base = Math.floor(now / q) * q, steps = [];
+    for (let t = base - 8 * q; t <= base + 8 * q; t += q) steps.push(t);
+    for (let t = Math.ceil((base + 8 * q + 1) / 36e5) * 36e5; t <= now + 48 * 36e5; t += 36e5) steps.push(t);
+    const nowI = 8;
+    box.innerHTML = '<div class="quad-grid">' + modes.map((_, i) => '<div class="quad-pane" data-q="' + i + '"></div>').join('') + '</div>' +
+      '<div class="quad-bar"><button class="quad-close">Einzelkarte</button><button class="play" aria-label="Abspielen">▶</button>' +
+      '<input type="range" min="0" max="' + (steps.length - 1) + '" value="' + nowI + '" aria-label="Zeitpunkt"><span class="quad-t"></span></div>';
+    const t$ = s => box.querySelector(s), range = t$('input[type=range]');
+    let syncing = false, timer = null;
+    const label = () => {
+      const ts = steps[+range.value], d = new Date(ts), today = new Date().toDateString() === d.toDateString();
+      const rel = +range.value === nowI ? 'jetzt' : (ts > now ? 'in ' : 'vor ') + (Math.abs(ts - now) < 36e5 ? Math.round(Math.abs(ts - now) / 6e4) + ' Min.' : Math.round(Math.abs(ts - now) / 36e5) + ' Std.');
+      t$('.quad-t').innerHTML = (today ? '' : d.toLocaleDateString('de-DE', { weekday: 'short' }) + ' ') + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + '<small>' + rel + '</small>';
+    };
+    const apply = () => { label(); const ts = steps[+range.value]; quadInst.forEach(m => m.setTime(ts)); };
+    range.oninput = () => { stopQ(); apply(); };
+    const stopQ = () => { clearInterval(timer); timer = null; t$('.quad-bar .play').textContent = '▶'; };
+    t$('.quad-bar .play').onclick = () => {
+      if (timer) return stopQ();
+      t$('.quad-bar .play').textContent = '❚❚';
+      timer = setInterval(() => { range.value = +range.value >= steps.length - 1 ? 0 : +range.value + 1; apply(); }, 900);
+    };
+    t$('.quad-close').onclick = () => { stopQ(); closeQuad(); if (o.onClose) o.onClose(); };
+    label();
+    quadInst = modes.map((m, i) => {
+      const inst = create({ compact: true, mode: m, extended: true, view, onMode: () => setTimeout(apply, 50), onReady: () => setTimeout(apply, 300) });
+      inst.init(box.querySelector('[data-q="' + i + '"]'), center, places, !view);
+      return inst;
+    });
+    // gekoppelte Bewegung: wer vom Nutzer bewegt wird, gibt Ausschnitt an die anderen weiter
+    // „Führende“ Karte = die zuletzt berührte; auch Schwung nach dem Loslassen wird so übertragen
+    let leader = null;
+    quadInst.forEach(src => {
+      const c = src.map.getContainer();
+      for (const ev of ['pointerdown', 'wheel', 'touchstart']) c.addEventListener(ev, () => { leader = src; }, { passive: true, capture: true });
+    });
+    quadInst.forEach(src => src.map.on('move', () => {
+      if (syncing || leader !== src) return;
+      syncing = true;
+      const c = src.map.getCenter(), z = src.map.getZoom();
+      quadInst.forEach(dst => { if (dst !== src && dst.map) dst.map.jumpTo({ center: c, zoom: z }); });
+      syncing = false;
+    }));
+  }
+  function closeQuad() {
+    const last = quadInst[0] && quadInst[0].map, view = last ? { center: last.getCenter(), zoom: last.getZoom() } : null;
+    quadInst.forEach(m => m.destroy()); quadInst = [];
+    if (view && window.WKMap && WKMap.map) { WKMap.map.jumpTo(view); WKMap.invalidate(); }
+  }
+
+  window.WKMap = create();
+  WKMap.create = create; WKMap.quad = quad; WKMap.closeQuad = closeQuad;
+  Object.defineProperty(WKMap, 'quadMaps', { get: () => quadInst.map(q => q.map) });
 })();

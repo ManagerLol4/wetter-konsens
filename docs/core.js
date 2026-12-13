@@ -41,7 +41,8 @@
     dwdMin: 'minor',
     nina: true,              // Warnungen des Bevölkerungsschutzes (MoWaS, KATWARN, BIWAPP, Hochwasser, Polizei)         // minor | moderate | severe | extreme
     lookaheadDays: 2,        // für Ereignis-Hinweise
-    extended: false,         // erweiterter Modus: Bereich Umwelt (Pegel, Talsperren, Luft, Wahrscheinlichkeiten) und alle Modelle als Linien
+    extended: false,         // Erweiterte Anzeige: Bereich Umwelt, alle Modelle als Linien, Karten-Zusätze (Vierfach, Wind, Satellit, Warngebiete, Pegel, Talsperren)
+    favorites: [],           // Lieblingsmodelle (Quellen-IDs) für den Vergleich
   };
 
   // ---------- Wetterkategorien ----------

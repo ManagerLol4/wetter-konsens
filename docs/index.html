@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="extras.css">
 <link rel="stylesheet" href="water.css">
 <link rel="stylesheet" href="atmo.css">
+<link rel="stylesheet" href="mapx.css">
 <style>
 /* Farben: Nebelgrau als Grund, Tinte für Text, Farbe nur wo sie etwas bedeutet (Regen, Temperatur, Warnstufe) */
 :root {
@@ -233,6 +234,28 @@ nav.bottom .badge { position: absolute; top: 7px; left: calc(50% + 6px); backgro
 .map-modes::-webkit-scrollbar { display: none; }
 .map-modes button { flex: none; padding: 7px 12px; border-radius: 6px; font-size: 14px; font-weight: 500; color: var(--muted); }
 .map-modes button.on { background: var(--ink); color: var(--paper); }
+/* Zusatzebenen und Vierfach-Ansicht (Erweiterte Anzeige) */
+.map-sep { flex: none; width: 1px; margin: 6px 4px; background: var(--rule); }
+.map-modes button.ov.on { background: var(--info-bg); color: var(--rain); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+#quadWrap { position: absolute; inset: 0; background: #24272d; display: flex; flex-direction: column; }
+#quadWrap[hidden] { display: none; }
+.quad-grid { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 2px; background: #111418; min-height: 0; }
+.quad-pane { position: relative; overflow: hidden; background: #24272d; }
+.quad-pane .mapbox { position: absolute; inset: 0; }
+.map-compact .map-modes { top: 8px; left: 8px; padding: 0; }
+.map-compact .map-sel select { font: inherit; font-size: 14px; font-weight: 500; color: var(--ink); background: var(--sheet); border: 0; border-radius: 8px; padding: 6px 8px; }
+.map-compact .map-panel { left: 8px; right: auto; bottom: 8px; max-width: calc(100% - 16px); padding: 6px 10px; border-radius: 8px; }
+.map-compact .map-time, .map-compact .jumps, .map-compact .map-note, .map-compact .km-link { display: none !important; }
+.map-compact .legend { margin: 0; font-size: 12px; }
+.map-compact.map-still .map-panel:has(.legend:empty) { display: none; }
+.quad-bar { flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: var(--sheet); }
+.quad-bar input { flex: 1; min-width: 0; accent-color: var(--ink); }
+.quad-bar .play { width: 40px; height: 40px; border-radius: 50%; background: var(--ink); color: var(--paper); font-size: 13px; flex: none; }
+.quad-bar .quad-close { flex: none; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--rule); font-size: 14px; font-weight: 500; color: var(--ink); }
+.quad-t { flex: none; min-width: 74px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.quad-t small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+@media (max-width: 600px) { .quad-bar .quad-close { padding: 8px; } }
 .km-link { display: inline-block; margin-top: 8px; font-size: 13.5px; font-weight: 500; color: var(--rain); text-decoration: none; }
 .km-link:hover { text-decoration: underline; }
 .map-home { position: absolute; z-index: 5; right: 12px; bottom: 182px; width: 44px; height: 44px; border-radius: 8px; background: var(--sheet); color: var(--ink); display: grid; place-items: center; box-shadow: 0 2px 10px rgba(0,0,0,.35); font-size: 20px; }
@@ -322,7 +345,7 @@ nav.bottom .badge { position: absolute; top: 7px; left: calc(50% + 6px); backgro
 </head>
 <body>
 <section class="view on" id="view-weather"></section>
-<section class="view" id="view-map"><div id="mapWrap"></div></section>
+<section class="view" id="view-map"><div id="mapWrap"></div><div id="quadWrap" hidden></div></section>
 <section class="view" id="view-env"></section>
 <section class="view" id="view-alerts"></section>
 <section class="view" id="view-places"></section>

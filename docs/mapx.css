@@ -1,0 +1,16 @@
+/* Karten-Zusätze (mapx.js): Popups und Warn-Legende. Die Karte ist immer dunkel, daher feste Farben. */
+.mx-pop .maplibregl-popup-content { background: #1a2027; color: #e6ebef; font-family: var(--sans); font-size: 13px; line-height: 1.35; padding: 10px 26px 10px 12px; border-radius: 4px; box-shadow: none; border: 1px solid #2c343d; }
+.mx-pop.maplibregl-popup-anchor-bottom .maplibregl-popup-tip, .mx-pop.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip, .mx-pop.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip { border-top-color: #1a2027; }
+.mx-pop.maplibregl-popup-anchor-top .maplibregl-popup-tip, .mx-pop.maplibregl-popup-anchor-top-left .maplibregl-popup-tip, .mx-pop.maplibregl-popup-anchor-top-right .maplibregl-popup-tip { border-bottom-color: #1a2027; }
+.mx-pop.maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: #1a2027; }
+.mx-pop.maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: #1a2027; }
+.mx-pop .maplibregl-popup-close-button { color: #8e9aa5; font-size: 18px; width: 24px; height: 24px; right: 2px; top: 2px; background: none; }
+.mx-pop .maplibregl-popup-close-button:hover { color: #e6ebef; }
+.mx-h { font-weight: 600; font-size: 14px; }
+.mx-s { color: #8e9aa5; margin-bottom: 6px; }
+.mx-r { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border-top: 1px solid #2c343d; }
+.mx-r span { color: #8e9aa5; }
+.mx-r b { font-weight: 500; text-align: right; }
+.mx-lgs { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.mx-lg { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.mx-lg b { display: inline-block; width: 10px; height: 10px; border-radius: 1px; }

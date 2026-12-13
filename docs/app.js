@@ -135,11 +135,19 @@
     if (mapReady) { WKMap.invalidate(); return; }
     try {
       await loadMapLib();
-      WKMap.setOptions({ euOnly: !!S.settings.mapEuOnly });
+      WKMap.setOptions({ euOnly: !!S.settings.mapEuOnly, extended: !!S.settings.extended, onQuad: openQuad });
       WKMap.init($('#mapWrap'), center, S.locs.map(l => ({ name: locName(l), lat: l.lat, lon: l.lon })), !!loc);
       mapReady = true;
     } catch (e) { $('#mapWrap').innerHTML = '<div class="empty" style="color:#c9d1d8"><b style="color:#fff">Karten nicht geladen</b>Die Kartenbibliothek ist nicht erreichbar. Prüfe die Internetverbindung und öffne die Karten erneut.</div>'; }
   }
+
+  // Vierfach-Ansicht: vier Karten mit gleichem Ausschnitt, gemeinsame Zeit (nur Erweiterte Anzeige)
+  function openQuad() {
+    const loc = S.locs.find(l => l.id === S.active), q = $('#quadWrap');
+    q.hidden = false; $('#mapWrap').style.visibility = 'hidden';
+    WKMap.quad(q, loc ? [loc.lat, loc.lon] : [51.2, 10.4], S.locs.map(l => ({ name: locName(l), lat: l.lat, lon: l.lon })), { onClose: closeQuadView });
+  }
+  function closeQuadView() { const q = $('#quadWrap'); if (q.hidden) return; if (window.WKMap && WKMap.closeQuad) WKMap.closeQuad(); q.hidden = true; q.innerHTML = ''; $('#mapWrap').style.visibility = ''; }
 
   // ---------- Wetter ----------
   function curEvents(loc) {
@@ -163,8 +171,8 @@
     }
     const cons = WK.consensus(data);
     const evs = WK.events({ ...loc, name: locName(loc) }, data, cons, S.settings);
-    v.innerHTML = '<div class="wx">' + heroHtml(loc, data, cons) + '<div class="wrap">' + warnStrip(evs) + hoursHtml(cons) + extra('dryHtml', cons) + todayHtml(cons) + extra('sunHtml', cons, { ...loc, name: locName(loc) }) + daysHtml(cons) +
-      (S.settings.extended ? extra('spaghettiHtml', cons, WK.SOURCES) : '') + sourcesHtml(data) +
+    v.innerHTML = '<div class="wx">' + heroHtml(loc, data, cons) + '<div class="wrap">' + warnStrip(evs) + hoursHtml(cons) + extra('dryHtml', cons) + todayHtml(cons) + extra('sunHtml', cons, { ...loc, name: locName(loc) }) + daysHtml(cons) + extra('favHtml', cons, WK.SOURCES, S.settings.favorites || []) +
+      (S.settings.extended ? extra('spaghettiHtml', cons, WK.SOURCES, S.settings.favorites || []) : '') + sourcesHtml(data) +
       '</div></div><div class="foot">Daten von <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0), <a href="https://api.met.no" target="_blank" rel="noopener">MET Norway</a> und dem DWD über <a href="https://brightsky.dev" target="_blank" rel="noopener">Bright Sky</a></div>';
   }
 
@@ -280,13 +288,14 @@
     if (p.th >= 10) h += stat('Gewitter', p.th + ' %', 'der Modelle sehen Gewitter', p.th, 'var(--severe)');
     h += '</div>';
     if (i > 0) h += '<p class="hsum">Regen von jetzt bis ' + hh(p.ts, off) + ' Uhr zusammen: <b>' + (sum >= 0.05 ? '⌀ ' + fmt(sum, 1) + ' mm' : 'trocken') + '</b></p>';
-    // alle Quellen dieser Stunde
-    const name = id => WK.SOURCES.find(s => s.id === id) || { name: id, org: '' };
-    const src = (p.src || []).slice().sort((a, b) => (b.p || 0) - (a.p || 0) || b.t - a.t);
+    // alle Quellen dieser Stunde (Lieblingsmodelle oben, Abweichung vom Durchschnitt je Wert)
+    const src = favFirst((p.src || []).slice().sort((a, b) => (b.p || 0) - (a.p || 0) || b.t - a.t));
     if (src.length) {
-      h += '<details class="hsrc"><summary>Alle ' + src.length + ' Quellen für diese Stunde</summary><div class="detail"><table><tr><th>Modell</th><th></th><th class="n">Temp.</th><th class="n">mm</th><th class="n">Wind</th><th class="n">Böen</th></tr>' +
-        src.map(r => { const n = name(r.id); return '<tr><td>' + esc(n.name) + '<span class="org">' + esc(n.org) + '</span></td><td>' + (r.k ? WK.iconFor(r.k, p.night) : '') + '</td><td class="n">' + fmt(r.t, 1) + '°</td><td class="n">' + fmt(r.p, 1) + '</td><td class="n">' + fmt(r.w) + '</td><td class="n">' + fmt(r.g) + '</td></tr>'; }).join('') +
-        '<tr class="sum"><td>Durchschnitt</td><td>' + WK.iconFor(p.k, p.night) + '</td><td class="n">' + fmt(p.T.mean, 1) + '°</td><td class="n">' + fmt(p.P && p.P.mean, 1) + '</td><td class="n">' + fmt(p.W && p.W.mean) + '</td><td class="n">' + fmt(p.G && p.G.mean) + '</td></tr></table></div></details>';
+      const pm0 = p.P ? p.P.mean : null;
+      h += '<details class="hsrc"><summary>Alle ' + src.length + ' Quellen für diese Stunde</summary><div class="detail"><table><tr><th>Modell</th><th></th><th class="n">Temp.</th><th class="n fv-col">Abw.</th><th class="n">mm</th><th class="n fv-col">Abw.</th><th class="n">Wind</th><th class="n">Böen</th></tr>' +
+        src.map(r => srcRow(r.id, r.k ? WK.iconFor(r.k, p.night) : '') + devCell(fmt(r.t, 1) + '°', devSpan(r.t, p.T.mean, '°', 0.5)) + devCell(fmt(r.p, 1), devSpan(r.p, pm0, '', 0.1)) +
+          '<td class="n">' + fmt(r.w) + '</td><td class="n">' + fmt(r.g) + '</td></tr>').join('') +
+        '<tr class="sum"><td>Durchschnitt</td><td>' + WK.iconFor(p.k, p.night) + '</td><td class="n">' + fmt(p.T.mean, 1) + '°</td><td class="fv-col"></td><td class="n">' + fmt(pm0, 1) + '</td><td class="fv-col"></td><td class="n">' + fmt(p.W && p.W.mean) + '</td><td class="n">' + fmt(p.G && p.G.mean) + '</td></tr></table></div></details>';
     }
     return h + '</div>';
   }
@@ -330,15 +339,45 @@
   }
 
   function detailHtml(d) {
-    const name = id => WK.SOURCES.find(s => s.id === id) || { name: id, org: '' };
-    const rows = d.sources.slice().sort((a, b) => b.tmax - a.tmax).map(r => {
-      const n = name(r.id);
-      return '<tr><td>' + esc(n.name) + '<span class="org">' + esc(n.org) + '</span></td><td>' + WK.iconFor(r.k) + '</td><td class="n">' + fmt(r.tmin) + '°</td><td class="n">' + fmt(r.tmax) + '°</td><td class="n">' + fmt(r.p, 1) + '</td><td class="n">' + fmt(r.g) + '</td></tr>';
-    }).join('');
+    const pm0 = d.P ? d.P.mean : null;
+    const rows = favFirst(d.sources.slice().sort((a, b) => b.tmax - a.tmax)).map(r =>
+      srcRow(r.id, WK.iconFor(r.k)) + devCell(fmt(r.tmin) + '°', devSpan(r.tmin, d.Tn && d.Tn.mean, '°', 0.5)) + devCell(fmt(r.tmax) + '°', devSpan(r.tmax, d.Tx && d.Tx.mean, '°', 0.5)) +
+      devCell(fmt(r.p, 1), devSpan(r.p, pm0, '', 0.1)) + '<td class="n">' + fmt(r.g) + '</td></tr>').join('');
     return '<div class="detail"><div style="margin-bottom:8px">' + WK.LABEL[d.k] + ', ' + d.n + ' Quellen, Einigkeit <b>' + d.agree + '</b>' +
       (d.S && d.S.mean >= 0.5 ? ', Schnee im Mittel ' + fmt(d.S.mean, 1) + ' cm' : '') + '</div>' +
-      '<table><tr><th>Modell</th><th></th><th class="n">Min</th><th class="n">Max</th><th class="n">mm</th><th class="n">Böen</th></tr>' + rows +
-      '<tr class="sum"><td>Durchschnitt</td><td>' + WK.iconFor(d.k) + '</td><td class="n">' + fmt(d.Tn.mean, 1) + '°</td><td class="n">' + fmt(d.Tx.mean, 1) + '°</td><td class="n">' + fmt(d.P && d.P.mean, 1) + '</td><td class="n">' + fmt(d.G && d.G.mean) + '</td></tr></table></div>';
+      '<table><tr><th>Modell</th><th></th><th class="n">Min</th><th class="n fv-col">Abw.</th><th class="n">Max</th><th class="n fv-col">Abw.</th><th class="n">mm</th><th class="n fv-col">Abw.</th><th class="n">Böen</th></tr>' + rows +
+      '<tr class="sum"><td>Durchschnitt</td><td>' + WK.iconFor(d.k) + '</td><td class="n">' + fmt(d.Tn.mean, 1) + '°</td><td class="fv-col"></td><td class="n">' + fmt(d.Tx.mean, 1) + '°</td><td class="fv-col"></td><td class="n">' + fmt(pm0, 1) + '</td><td class="fv-col"></td><td class="n">' + fmt(d.G && d.G.mean) + '</td></tr></table>' +
+      '<p class="fv-note">Abweichung vom Durchschnitt: <span class="fv-up">darüber</span>, <span class="fv-dn">darunter</span>. Stern antippen, um ein Modell als Favorit zu merken.</p></div>';
+  }
+
+  // ---------- Lieblingsmodelle und Abweichung vom Durchschnitt ----------
+  const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4l2.65 5.4 5.95.86-4.3 4.2 1.02 5.92L12 17l-5.32 2.78L7.7 13.86l-4.3-4.2 5.95-.86z"/></svg>';
+  const srcOf = id => WK.SOURCES.find(s => s.id === id) || { name: id, org: '' };
+  // doppelte Namen (zweimal HARMONIE) mit Herausgeber unterscheiden
+  const srcLabel = id => { const s = srcOf(id); return s.name + (s.org && WK.SOURCES.filter(o => o.name === s.name).length > 1 ? ' (' + s.org.split(' ')[0] + ')' : ''); };
+  const favs = () => S.settings.favorites || [];
+  const favFirst = arr => { const f = favs(); return arr.filter(r => f.includes(r.id)).concat(arr.filter(r => !f.includes(r.id))); };
+  const favLabel = (id, on) => srcLabel(id) + ' als Favorit ' + (on ? 'entfernen' : 'merken');
+  const favBtn = id => { const on = favs().includes(id); return '<button type="button" class="fv-star" data-fav="' + esc(id) + '" aria-pressed="' + on + '" aria-label="' + esc(favLabel(id, on)) + '">' + STAR + '</button>'; };
+  // Zeilenanfang: Stern, Name, Herausgeber, Symbol; Favoriten leicht hinterlegt
+  const srcRow = (id, icon) => { const n = srcOf(id); return '<tr' + (favs().includes(id) ? ' class="fv-fav"' : '') + '><td><div class="fv-mc">' + favBtn(id) + '<div>' + esc(n.name) + '<span class="org">' + esc(n.org) + '</span></div></div></td><td>' + icon + '</td>'; };
+  // Abweichung mit Vorzeichen (echtes Minus), Farbe: darüber warn, darunter rain, fast gleich muted
+  function devSpan(v, ref, unit, lim) {
+    if (v == null || ref == null || !isFinite(v) || !isFinite(ref)) return '';
+    const x = v - ref, r = Math.round(x * 10) / 10;
+    const txt = r === 0 ? '±0,0' : (r > 0 ? '+' : '') + fmt(r, 1);
+    return '<span class="fv-d ' + (Math.abs(x) < lim ? 'fv-z' : x > 0 ? 'fv-up' : 'fv-dn') + '">' + txt + unit + '</span>';
+  }
+  // schmal: Abweichung klein unter dem Wert; ab 600 px eigene Spalte (Umschalten per CSS)
+  const devCell = (val, dev) => '<td class="n">' + val + (dev ? '<span class="fv-in">' + dev + '</span>' : '') + '</td><td class="n fv-col">' + dev + '</td>';
+
+  async function toggleFav(id) {
+    const f = favs().filter(x => x !== id);
+    if (f.length === favs().length) f.push(id);
+    S.settings.favorites = f;
+    const on = f.includes(id);
+    document.querySelectorAll('[data-fav="' + id + '"]').forEach(b => { b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', favLabel(id, on)); });
+    await WK.save('settings', S.settings);
   }
 
   function sourcesHtml(data) {
@@ -468,12 +507,12 @@
     h += sw('snow', st.snow, 'Schnee') + '</div>';
     h += '<h2 class="grp">Schwellen</h2><div class="set">';
     h += nu('frost', 'Frost ab Tiefstwert ≤', '°C') + nu('heat', 'Hitze ab Höchstwert ≥', '°C') + nu('gust', 'Sturmböen ab', 'km/h') + nu('rainDay', 'Starkregen ab', 'mm/Tag') + nu('thunderShare', 'Gewitter, wenn ≥', '% Modelle') + nu('lookaheadDays', 'Vorausschau', 'Tage') + '</div>';
-    h += '<h2 class="grp">Anzeige</h2><div class="set">' + sw('extended', st.extended, 'Erweiterter Modus', 'Zusätzlicher Bereich Umwelt mit Pegeln, Abflussvorhersage, Talsperren, Luft, Pollen und Wahrscheinlichkeiten. Auf der Wetterseite zusätzlich alle Modelle als Linien.') + '</div>';
+    h += '<h2 class="grp">Anzeige</h2><div class="set">' + sw('extended', st.extended, 'Erweiterte Anzeige', 'Bereich Umwelt mit Pegeln, Abflussvorhersage, Talsperren, Luft, Pollen und Wahrscheinlichkeiten. Auf der Wetterseite alle Modelle als Linien. Auf der Karte Vierfach-Ansicht, Wind, Satellit, Warngebiete, Pegel und Talsperren.') + '</div>';
     h += '<h2 class="grp">Karte</h2><div class="set">';
     h += sw('mapEuOnly', st.mapEuOnly, 'Prognose nur aus ICON-EU', 'Regenradar ab ca. +2 Std.: einheitliche, kräftige Flächen. Aus = Abstufung und Blässe nach Einigkeit der 6 Modelle') + '</div>';
     h += '<h2 class="grp">Wetterquellen (' + WK.SOURCES.length + ')</h2>';
-    h += '<p class="grp-note">Gilt für die Wetter-Ansicht deiner Orte. Die Karte nutzt immer dieselben 6 Modelle.</p><div class="set" style="margin-top:8px">';
-    h += WK.SOURCES.map(s => sw('src_' + s.id, !(st.disabled || []).includes(s.id), esc(s.name), esc(s.org))).join('') + '</div>';
+    h += '<p class="grp-note">Gilt für die Wetter-Ansicht deiner Orte. Die Karte nutzt immer dieselben 6 Modelle. Mit dem Stern merkst du dir Lieblingsmodelle, die Wetterseite vergleicht sie dann mit dem Durchschnitt.</p><div class="set" style="margin-top:8px">';
+    h += WK.SOURCES.map(s => sw('src_' + s.id, !(st.disabled || []).includes(s.id), esc(s.name), esc(s.org)).replace('<label class="switch">', favBtn(s.id) + '<label class="switch">')).join('') + '</div>';
     // Kachelmannwetter: nur Links (öffnen die Seiten im Browser), keine Daten in der App
     const link = (url, label, sub) => '<a class="row" href="' + url + '" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><label style="cursor:pointer">' + label + '<span class="sub">' + sub + '</span></label><span class="muted" aria-hidden="true">↗</span></a>';
     h += '<h2 class="grp">Kachelmannwetter</h2><div class="set">';
@@ -514,6 +553,22 @@
     $('#view-weather').onclick = e => {
       if (e.target.closest('#btnRefresh')) { const l = S.locs.find(x => x.id === S.active); if (l) refresh(l).then(notifyCheck); return; }
       if (e.target.closest('[data-go]')) { go(e.target.closest('[data-go]').dataset.go); return; }
+      // Stern: Favorit umschalten, ohne Tag/Stunde auf- oder zuzuklappen; offene Quellenliste, Scroll-Positionen und Fokus bleiben
+      const fv = e.target.closest('[data-fav]');
+      if (fv) {
+        const id = fv.dataset.fav, inHour = !!fv.closest('.hdet');
+        const det = document.querySelector('#view-weather .hsrc'), hs = document.querySelector('#view-weather .hours');
+        const open = det && det.open, sx = hs ? hs.scrollLeft : 0, sy = window.scrollY;
+        toggleFav(id);
+        renderWeather();
+        const det2 = document.querySelector('#view-weather .hsrc'), hs2 = document.querySelector('#view-weather .hours');
+        if (det2 && open) det2.open = true;
+        if (hs2) hs2.scrollLeft = sx;
+        window.scrollTo(0, sy);
+        const b = document.querySelector('#view-weather ' + (inHour ? '.hdet' : '.detail') + ' [data-fav="' + id + '"]');
+        if (b) b.focus({ preventScroll: true });
+        return;
+      }
       // Stunde antippen: nur das Detailfeld austauschen (Stundenleiste behält ihre Scroll-Position)
       const hr = e.target.closest('[data-hour]');
       if (hr) {
@@ -571,9 +626,11 @@
       await WK.save('settings', S.settings);
       if (k.startsWith('src_') || k === 'dwd' || k === 'nina') refreshAll(true);
       if (k === 'mapEuOnly' && window.WKMap) WKMap.setOptions({ euOnly: S.settings.mapEuOnly });
-      if (k === 'extended') { extendedNav(); if (S.settings.extended) loadEnvLib().catch(() => {}); }
+      if (k === 'extended') { extendedNav(); if (S.settings.extended) loadEnvLib().catch(() => {}); else closeQuadView(); if (window.WKMap) WKMap.setOptions({ extended: S.settings.extended }); }
     };
     $('#view-settings').onclick = async e => {
+      const fv = e.target.closest('[data-fav]');
+      if (fv) { toggleFav(fv.dataset.fav); return; }
       if (e.target.id === 'btnPerm') {
         const p = await Notification.requestPermission();
         if (p === 'granted') { await enableBackground(); notifyCheck(); }

@@ -1,4 +1,4 @@
-/* Wetter-Konsens – Zusatz-Abschnitte (Sonne und Mond, trockene Zeiten, alle Modelle). Präfix .ex- */
+/* Wetter-Konsens – Zusatz-Abschnitte (Sonne und Mond, trockene Zeiten, alle Modelle). Präfix .ex- ; Lieblingsmodelle und Abweichungen (auch in den Modelltabellen von app.js). Präfix .fv- */
 
 /* gemeinsame Diagramm-Grundlagen */
 .ex-arc svg, .ex-band svg, .ex-sp svg { display: block; width: 100%; height: auto; overflow: visible; }
@@ -55,3 +55,59 @@
 .ex-dev i.ex-hi1 { background: var(--warn); }
 .ex-dev i.ex-hi2 { background: var(--rain); }
 .ex-dev b { font-weight: 600; }
+
+/* Favoriten-Linien (Reihenfolge wie in den Einstellungen) und gestrichelte Abweichler daneben */
+.ex-src.ex-f1, .ex-src.ex-f2, .ex-src.ex-f3, .ex-src.ex-f4 { opacity: 1; stroke-width: 2; }
+.ex-src.ex-f1 { stroke: var(--sun); } .ex-sp text.ex-f1 { fill: var(--sun); }
+.ex-src.ex-f2 { stroke: var(--ok); } .ex-sp text.ex-f2 { fill: var(--ok); }
+.ex-src.ex-f3 { stroke: var(--severe); } .ex-sp text.ex-f3 { fill: var(--severe); }
+.ex-src.ex-f4 { stroke: var(--rain); } .ex-sp text.ex-f4 { fill: var(--rain); }
+.ex-src.ex-dash { stroke-dasharray: 4 3; stroke-width: 1.4; }
+.ex-dev i.ex-f1, .fv-h i.ex-f1 { background: var(--sun); }
+.ex-dev i.ex-f2, .fv-h i.ex-f2 { background: var(--ok); }
+.ex-dev i.ex-f3, .fv-h i.ex-f3 { background: var(--severe); }
+.ex-dev i.ex-f4, .fv-h i.ex-f4 { background: var(--rain); }
+.ex-dev i.ex-dash { background: none; height: 0; border-top: 2px dashed var(--warn); }
+.ex-dev i.ex-hi2.ex-dash { border-top-color: var(--rain); }
+.ex-spsec .ex-note { font-size: 13.5px; }
+
+/* ---------- Stern (Modelltabellen und Einstellungen) ---------- */
+.fv-star { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; margin: -5px 1px -5px -7px; color: var(--muted); }
+.fv-star svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.fv-star[aria-pressed="true"] { color: var(--sun); }
+.fv-star[aria-pressed="true"] svg { fill: var(--sun); }
+.fv-star:active { background: var(--rule2); }
+.row .fv-star { width: 40px; height: 40px; margin: -6px -4px; }
+.fv-mc { display: flex; align-items: flex-start; }
+.fv-mc > div { min-width: 0; hyphens: auto; overflow-wrap: anywhere; }
+.detail tr.fv-fav td { background: var(--rule2); }
+
+/* ---------- Abweichung vom Durchschnitt ---------- */
+.fv-d { display: block; font-size: 11px; font-weight: 500; line-height: 1.25; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fv-up { color: var(--warn); } .fv-dn { color: var(--rain); } .fv-z { color: var(--muted); }
+.detail .fv-col { display: none; }
+.detail .fv-col .fv-d { font-size: 12.5px; }
+.fv-note { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
+.fv-note .fv-up, .fv-note .fv-dn, .fv-lead .fv-up, .fv-lead .fv-dn { font-weight: 600; }
+@media (min-width: 600px) {
+  .detail .fv-col { display: table-cell; }
+  .detail .fv-in { display: none; }
+}
+
+/* ---------- Lieblingsmodelle (Abschnitt) ---------- */
+.fv-lead { margin: 0 0 4px; font-size: 14px; color: var(--muted); }
+.fv-grid { display: grid; gap: 0 28px; }
+@media (min-width: 600px) { .fv-grid.fv-two { grid-template-columns: 1fr 1fr; } }
+.fv-blk { padding-top: 14px; min-width: 0; }
+.fv-h { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; font-size: 16px; }
+.fv-h i { display: inline-block; width: 14px; height: 3px; border-radius: 1px; align-self: center; }
+.fv-h b { font-weight: 600; }
+.fv-h span { font-size: 13px; color: var(--muted); }
+.fv-sum { margin: 4px 0 8px; font-size: 14px; }
+.fv-sum b { font-weight: 600; }
+.fv-t { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+.fv-t th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 3px 4px; }
+.fv-t td { padding: 6px 4px; border-top: 1px solid var(--rule2); vertical-align: top; }
+.fv-t .n { text-align: right; }
+.fv-t td:first-child { padding-left: 0; } .fv-t td:last-child, .fv-t th:last-child { padding-right: 0; }
+.fv-dt { display: block; font-size: 11.5px; color: var(--muted); }

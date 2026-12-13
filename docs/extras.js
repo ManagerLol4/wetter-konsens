@@ -1,4 +1,4 @@
-/* Wetter-Konsens – Zusatz-Abschnitte: Sonne und Mond, trockene Zeiten, alle Modelle.
+/* Wetter-Konsens – Zusatz-Abschnitte: Sonne und Mond, trockene Zeiten, Lieblingsmodelle, alle Modelle.
    Rechnet nur mit schon geladenen Daten (WK.consensus), keine Netzabrufe. */
 (function () {
   'use strict';
@@ -253,8 +253,60 @@
       '<div class="ex-key"><span><i class="ex-k-dry"></i>trocken</span><span><i class="ex-k-wet"></i>Regen</span><span><i class="ex-k-night"></i>Nacht</span></div></div>';
   }
 
+  // ---------- Lieblingsmodelle ----------
+  // Namen, doppelte (z. B. zweimal HARMONIE) mit Herausgeber unterscheiden
+  const nameOf = list => id => {
+    const s = list.find(o => o.id === id) || { name: id, org: '' }, dup = list.filter(o => o.name === s.name).length > 1;
+    return s.name + (dup && s.org ? ' (' + s.org.split(' ')[0] + ')' : '');
+  };
+  // Farben der ersten vier Favoriten, gleich in „Lieblingsmodelle“ und „Alle Modelle“
+  const FCLS = ['ex-f1', 'ex-f2', 'ex-f3', 'ex-f4'];
+  // nur bekannte Quellen (alte Einträge aus früheren Versionen fallen weg)
+  const knownFavs = (favorites, list) => (favorites || []).filter(id => list.some(s => s.id === id));
+  // Abweichung mit Vorzeichen (echtes Minus), Farbe: darüber warn, darunter rain, fast gleich muted
+  function devSpan(x, unit, lim) {
+    if (x == null || !isFinite(x)) return '';
+    const r = Math.round(x * 10) / 10;
+    return '<span class="fv-d ' + (Math.abs(x) < lim ? 'fv-z' : x > 0 ? 'fv-up' : 'fv-dn') + '">' + (r === 0 ? '±0,0' : (r > 0 ? '+' : '') + fmt(r, 1)) + unit + '</span>';
+  }
+  const avg = a => a.length ? a.reduce((s, v) => s + v, 0) / a.length : null;
+
+  function favHtml(cons, sources, favorites) {
+    const list = sources || (window.WK && WK.SOURCES) || [], nm = nameOf(list), favs = knownFavs(favorites, list);
+    if (!cons || !cons.daily || !cons.daily.length || !favs.length) return '';
+    const D = cons.daily.slice(0, 7), today = D[0].date;
+    const blocks = favs.map((id, fi) => {
+      const sw = fi < 4 ? '<i class="' + FCLS[fi] + '"></i>' : '';
+      const org = (list.find(o => o.id === id) || {}).org || '';
+      const head = '<div class="fv-h">' + sw + '<b>' + esc(nm(id)) + '</b>' + (org ? '<span>' + esc(org) + '</span>' : '') + '</div>';
+      const rows = [], dT = [], dP = [];
+      for (const d of D) {
+        const r = (d.sources || []).find(s => s.id === id);
+        if (!r) continue;
+        const ex = r.tmax != null && d.Tx ? r.tmax - d.Tx.mean : null, en = r.tmin != null && d.Tn ? r.tmin - d.Tn.mean : null;
+        const ep = r.p != null && d.P ? r.p - d.P.mean : null;
+        if (ex != null) dT.push(ex);
+        if (en != null) dT.push(en);
+        if (ep != null) dP.push(ep);
+        rows.push('<tr><td>' + esc(cap(WK.dayName(d.date, today))) + '<span class="fv-dt">' + d.date.slice(8) + '.' + d.date.slice(5, 7) + '.</span></td>' +
+          '<td class="n">' + fmt(r.tmax) + '°' + devSpan(ex, '°', 0.5) + '</td><td class="n">' + fmt(r.tmin) + '°' + devSpan(en, '°', 0.5) + '</td>' +
+          '<td class="n">' + (r.p == null ? '–' : fmt(r.p, 1) + ' mm') + devSpan(ep, '', 0.1) + '</td></tr>');
+      }
+      if (!rows.length) return '<div class="fv-blk">' + head + '<p class="fv-sum">Liefert für diesen Ort in den nächsten 7 Tagen keine Werte.</p></div>';
+      // mittlere Abweichung über alle Tage (Höchst- und Tiefstwerte zusammen)
+      const t = avg(dT), p = avg(dP);
+      let txt = esc(nm(id)) + (t == null ? '' : Math.abs(t) < 0.05 ? ' liegt bei der Temperatur im Schnitt genau beim Durchschnitt' : ' liegt im Schnitt <b>' + fmt(Math.abs(t), 1) + '° ' + (t > 0 ? 'über' : 'unter') + '</b> dem Durchschnitt');
+      if (p != null) txt += (t == null ? ' liegt' : ',') + (Math.abs(p) < 0.05 ? ' beim Regen genau im Schnitt' : ' bei Regen <b>' + fmt(Math.abs(p), 1) + ' mm ' + (p > 0 ? 'darüber' : 'darunter') + '</b>');
+      txt += '.' + (rows.length < D.length ? ' Werte nur für ' + rows.length + ' von ' + D.length + ' Tagen, das Modell rechnet nicht so weit voraus.' : '');
+      return '<div class="fv-blk">' + head + '<p class="fv-sum">' + txt + '</p><table class="fv-t"><tr><th>Tag</th><th class="n">Höchst</th><th class="n">Tiefst</th><th class="n">Regen</th></tr>' + rows.join('') + '</table></div>';
+    });
+    return '<section class="sec fv-sec"><div class="sec-h"><h2>Lieblingsmodelle</h2><span>nächste 7 Tage</span></div>' +
+      '<p class="fv-lead">Werte deiner Favoriten und darunter die Abweichung vom Durchschnitt aller Modelle: <span class="fv-up">darüber</span>, <span class="fv-dn">darunter</span>.</p>' +
+      '<div class="fv-grid' + (blocks.length > 1 ? ' fv-two' : '') + '">' + blocks.join('') + '</div></section>';
+  }
+
   // ---------- Alle Modelle (Spaghetti) ----------
-  function spaghettiHtml(cons, sources) {
+  function spaghettiHtml(cons, sources, favorites) {
     if (!cons || !cons.hourly) return '';
     const H = cons.hourly.slice(0, 73).filter(p => p.T);
     if (H.length < 6) return '';
@@ -264,15 +316,19 @@
     H.forEach((p, i) => (p.src || []).forEach(s => { if (s.t == null || !isFinite(s.t)) return; (ser[s.id] = ser[s.id] || []).push([i, s.t]); }));
     const ids = Object.keys(ser).filter(id => ser[id].length >= 2);
     if (ids.length < 2) return '';
-    // Abweichung vom Mittel: mittlerer Betrag, nur Quellen mit mindestens halber Abdeckung
-    const dev = ids.map(id => {
+    // Abweichung vom Mittel: mittlerer Betrag und Vorzeichen-Mittel
+    const devOf = id => {
       const a = ser[id], d = a.map(([i, t]) => t - H[i].T.mean);
       return { id, abs: d.reduce((s, v) => s + Math.abs(v), 0) / d.length, bias: d.reduce((s, v) => s + v, 0) / d.length, cover: a.length / H.length };
-    }).filter(o => o.cover >= 0.5).sort((a, b) => b.abs - a.abs);
-    const top2 = dev.slice(0, 2), hiIds = top2.map(o => o.id), cls = ['ex-hi1', 'ex-hi2'];
-    // Namen, doppelte (z. B. zweimal HARMONIE) mit Herausgeber unterscheiden
-    const base = id => (list.find(s => s.id === id) || { name: id, org: '' });
-    const nm = id => { const s = base(id); const dup = list.filter(o => o.name === s.name).length > 1; return s.name + (dup && s.org ? ' (' + s.org.split(' ')[0] + ')' : ''); };
+    };
+    // hervorgehoben: zuerst Favoriten (die ersten vier), dann die stärksten Abweichler mit mindestens halber Abdeckung, zusammen höchstens vier
+    const fav4 = knownFavs(favorites, list).slice(0, 4);
+    const favHi = fav4.map((id, fi) => ids.includes(id) ? { ...devOf(id), cls: FCLS[fi], fav: true } : null).filter(Boolean);
+    const nDev = Math.min(2, 4 - favHi.length);
+    const devHi = ids.filter(id => !fav4.includes(id)).map(devOf).filter(o => o.cover >= 0.5).sort((a, b) => b.abs - a.abs).slice(0, nDev)
+      .map((o, j) => ({ ...o, cls: ['ex-hi1', 'ex-hi2'][j] + (favHi.length ? ' ex-dash' : '') }));
+    const hiList = favHi.concat(devHi), hiIds = hiList.map(o => o.id);
+    const nm = nameOf(list);
 
     const W = 360, L = 26, R = 88, top = 10, ch = 150, Hh = top + ch + 20, pw = W - L - R;
     const all = ids.flatMap(id => ser[id].map(v => v[1]));
@@ -294,27 +350,27 @@
     const thin = ids.filter(id => !hiIds.includes(id)).map(id => '<path class="ex-src" d="' + line(ser[id]) + '"/>').join('');
     const mean = '<path class="ex-mean" d="M' + H.map((p, i) => x(i) + ' ' + y(p.T.mean)).join('L') + '"/>';
     // hervorgehobene Linien mit Namen am Ende (Beschriftungen auseinanderschieben, wenn sie sich überdecken)
-    const labs = top2.map((o, j) => { const a = ser[o.id], last = a[a.length - 1]; return { o, j, xe: +x(last[0]), ye: +y(last[1]) }; });
-    if (labs.length === 2 && Math.abs(labs[0].ye - labs[1].ye) < 13) {
-      const m = (labs[0].ye + labs[1].ye) / 2, s = labs[0].ye <= labs[1].ye ? -1 : 1;
-      labs[0].ye = m + s * 6.5; labs[1].ye = m - s * 6.5;
-    }
+    // Namen am rechten Rand, von oben nach unten sortiert und mit Mindestabstand auseinandergeschoben
+    const gap = 12.5, minY = top + 4, maxY = top + ch;
+    const labs = hiList.map(o => { const a = ser[o.id]; return { o, ye: +y(a[a.length - 1][1]) }; }).sort((a, b) => a.ye - b.ye);
+    labs.forEach((l, i) => { l.ye = Math.max(l.ye, minY, i ? labs[i - 1].ye + gap : minY); });
+    for (let i = labs.length - 1; i >= 0; i--) labs[i].ye = Math.min(labs[i].ye, i === labs.length - 1 ? maxY : labs[i + 1].ye - gap);
     const meanEnd = +y(H[H.length - 1].T.mean);
-    let hiSvg = '';
-    labs.forEach(l => {
-      hiSvg += '<path class="ex-src ' + cls[l.j] + '" d="' + line(ser[l.o.id]) + '"/>' +
-        '<text class="ex-lab ' + cls[l.j] + '" x="' + (L + pw + 5) + '" y="' + (Math.max(top + 4, Math.min(top + ch, l.ye)) + 3.5).toFixed(1) + '">' + esc(nm(l.o.id)) + '</text>';
-    });
+    // Favoriten zuletzt zeichnen, damit sie oben liegen
+    const hiSvg = devHi.concat(favHi).map(o => '<path class="ex-src ' + o.cls + '" d="' + line(ser[o.id]) + '"/>').join('') +
+      labs.map(l => '<text class="ex-lab ' + l.o.cls + '" x="' + (L + pw + 5) + '" y="' + (l.ye + 3.5).toFixed(1) + '">' + esc(nm(l.o.id)) + '</text>').join('');
     const meanLab = labs.every(l => Math.abs(l.ye - meanEnd) >= 12) ? '<text class="ex-lab ex-labmean" x="' + (L + pw + 5) + '" y="' + (meanEnd + 3.5).toFixed(1) + '">Mittel</text>' : '';
-    const desc = top2.map((o, j) => '<span class="ex-dev"><i class="' + cls[j] + '"></i><b>' + esc(nm(o.id)) + '</b> liegt im Schnitt ' + fmt(Math.abs(o.bias), 1) + '° ' + (Math.abs(o.bias) < 0.05 ? 'beim Mittel' : o.bias > 0 ? 'darüber' : 'darunter') +
-      (Math.abs(o.abs - Math.abs(o.bias)) > 0.4 ? ', schwankt aber um ' + fmt(o.abs, 1) + '°' : '') + '.</span>').join('');
+    const devTxt = o => '<span class="ex-dev"><i class="' + o.cls + '"></i><b>' + esc(nm(o.id)) + '</b> liegt im Schnitt ' + (Math.abs(o.bias) < 0.05 ? 'genau beim Mittel' : fmt(Math.abs(o.bias), 1) + '° ' + (o.bias > 0 ? 'darüber' : 'darunter')) +
+      (Math.abs(o.abs - Math.abs(o.bias)) > 0.4 ? ', schwankt aber um ' + fmt(o.abs, 1) + '°' : '') + '.</span>';
     const hrs = H.length - 1;
+    const tip = knownFavs(favorites, list).length ? '' : '<p class="ex-note">Tipp: Tippe unter „14 Tage“ auf einen Tag und dann auf den Stern neben einem Modell. Lieblingsmodelle werden hier farbig hervorgehoben und oben mit dem Durchschnitt verglichen.</p>';
     return '<section class="sec ex-spsec"><div class="sec-h"><h2>Alle Modelle</h2><span>' + ids.length + ' Quellen, ' + hrs + ' Std.</span></div>' +
-      '<div class="ex-sp"><svg viewBox="0 0 ' + W + ' ' + Hh + '" role="img" aria-label="Temperatur der nächsten ' + hrs + ' Stunden, ' + ids.length + ' Modelle als Linien, Mittel hervorgehoben">' +
+      '<div class="ex-sp"><svg viewBox="0 0 ' + W + ' ' + Hh + '" role="img" aria-label="Temperatur der nächsten ' + hrs + ' Stunden, ' + ids.length + ' Modelle als Linien, Mittel hervorgehoben' + (favHi.length ? ', Lieblingsmodelle farbig' : '') + '">' +
       grid + thin + hiSvg + mean + meanLab + '</svg></div>' +
       '<div class="ex-key"><span><i class="ex-k-src"></i>je ein Modell</span><span><i class="ex-k-mean"></i>Mittel</span></div>' +
-      (desc ? '<p class="ex-devs">Am weitesten vom Mittel entfernt: ' + desc + '</p>' : '') + '</section>';
+      (favHi.length ? '<p class="ex-devs">Deine Lieblingsmodelle: ' + favHi.map(devTxt).join('') + '</p>' : '') +
+      (devHi.length ? '<p class="ex-devs">Am weitesten vom Mittel entfernt: ' + devHi.map(devTxt).join('') + '</p>' : '') + tip + '</section>';
   }
 
-  window.WKExtras = { sunHtml, dryHtml, spaghettiHtml };
+  window.WKExtras = { sunHtml, dryHtml, spaghettiHtml, favHtml };
 })();
