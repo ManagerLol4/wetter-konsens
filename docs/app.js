@@ -194,12 +194,57 @@
       const t = hh(p.ts, cons.offset);
       const label = i === 0 ? 'Jetzt' : t === '00:00' ? WK.dayName(WK.dayKey(p.ts, cons.offset), WK.dayKey(H[0].ts, cons.offset)).replace(/^./, c => c.toUpperCase()) : t.slice(0, 2) + ' Uhr';
       const pm = p.P ? p.P.mean : 0;
-      return '<div class="hr' + (i === 0 ? ' now' : '') + (t === '00:00' ? ' day0' : '') + '"><span class="t">' + label + '</span><span class="ic">' + WK.iconFor(p.k, p.night) + '</span>' +
+      return '<div class="hr' + (i === 0 ? ' now' : '') + (t === '00:00' ? ' day0' : '') + (S.openHour === p.ts ? ' sel' : '') + '" data-hour="' + p.ts + '"><span class="t">' + label + '</span><span class="ic">' + WK.iconFor(p.k, p.night) + '</span>' +
         '<span class="v">' + fmt(p.T.mean) + '°</span><span class="sp">' + fmt(p.T.min) + '…' + fmt(p.T.max) + '</span>' +
         '<span class="rainbar"><i style="height:' + (pm > 0.05 ? Math.max(8, pm / maxP * 100) : 0) + '%;opacity:' + (0.4 + p.pp / 170) + '"></i></span>' +
         '<span class="pp">' + (p.pp >= 20 ? p.pp + '%' : '') + '</span></div>';
     }).join('');
-    return '<div class="card"><div class="card-h"><h2>Stündlich</h2><span>⌀ und Spanne aller Modelle</span></div><div class="hours">' + cells + '</div></div>';
+    if (S.openHour != null && !H.some(p => p.ts === S.openHour)) S.openHour = null;
+    S.cons = cons;
+    return '<div class="card"><div class="card-h"><h2>Stündlich</h2><span>Uhrzeit antippen für Details</span></div><div class="hours">' + cells + '</div>' +
+      '<div id="hourDetail">' + (S.openHour != null ? hourDetailHtml(cons, S.openHour) : '') + '</div></div>';
+  }
+
+  // ---------- Details zu einer Stunde ----------
+  const DIRS = ['N', 'NNO', 'NO', 'ONO', 'O', 'OSO', 'SO', 'SSO', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+  const DIRNAME = { N: 'Nord', O: 'Ost', S: 'Süd', W: 'West', NO: 'Nordost', SO: 'Südost', SW: 'Südwest', NW: 'Nordwest' };
+  const dirOf = d => DIRS[Math.round(d / 22.5) % 16];
+  const windName = v => v < 2 ? 'Windstill' : v < 6 ? 'Leiser Zug' : v < 12 ? 'Leichte Brise' : v < 20 ? 'Schwache Brise' : v < 29 ? 'Mäßige Brise' : v < 39 ? 'Frische Brise' :
+    v < 50 ? 'Starker Wind' : v < 62 ? 'Steifer Wind' : v < 75 ? 'Stürmischer Wind' : v < 89 ? 'Sturm' : v < 103 ? 'Schwerer Sturm' : v < 118 ? 'Orkanartiger Sturm' : 'Orkan';
+  const rainName = v => v < 0.05 ? 'Trocken' : v < 0.5 ? 'Sehr leichter Regen' : v < 2.5 ? 'Leichter Regen' : v < 10 ? 'Mäßiger Regen' : v < 50 ? 'Starker Regen' : 'Sehr starker Regen';
+  function hourDetailHtml(cons, ts) {
+    const H = cons.hourly, i = H.findIndex(h => h.ts === ts);
+    if (i < 0) return '';
+    const p = H[i], off = cons.offset;
+    const day = WK.dayName(WK.dayKey(p.ts, off), WK.dayKey(H[0].ts, off)).replace(/^./, c => c.toUpperCase());
+    const title = (i === 0 ? 'Jetzt' : day + ', ' + hh(p.ts, off) + ' Uhr') + ' · ' + WK.LABEL[p.k];
+    const stat = (k, v, s, meter, col) => '<div class="stat"><div class="k">' + k + '</div><div class="v">' + v + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') +
+      (meter != null ? '<div class="meter"><i style="width:' + Math.max(0, Math.min(100, meter)) + '%;background:' + col + '"></i></div>' : '') + '</div>';
+    const pm = p.P ? p.P.mean : 0;
+    const sum = H.slice(i === 0 ? 0 : 1, i + 1).reduce((a, h) => a + (h.P ? h.P.mean : 0), 0);
+    const arrow = p.D != null ? ' <span class="wdir" style="transform:rotate(' + Math.round(p.D + 180) + 'deg)">↑</span>' : '';
+    let h = '<div class="hdet"><div class="hdet-h">' + WK.iconFor(p.k, p.night) + ' <b>' + esc(title) + '</b><span class="muted"> · ' + p.n + ' Quellen</span></div><div class="stats">';
+    h += stat('Temperatur', fmt(p.T.mean, 1) + '°', (p.A ? 'gefühlt ' + fmt(p.A.mean) + '° · ' : '') + 'Spanne ' + fmt(p.T.min) + '…' + fmt(p.T.max) + '°');
+    h += stat('Regen in dieser Stunde', pm >= 0.05 ? fmt(pm, 1) + ' mm' : 'trocken',
+      rainName(pm) + (p.P && p.P.max >= 0.1 ? ' · Spanne ' + fmt(p.P.min, 1) + '–' + fmt(p.P.max, 1) + ' mm' : '') + '<br>' + p.pp + ' % der Modelle erwarten Regen', p.pp, 'var(--rain)');
+    h += stat('Wind', p.W ? fmt(p.W.mean) + ' km/h' + arrow : '–',
+      p.W ? windName(p.W.mean) + (p.D != null ? ' aus ' + (DIRNAME[dirOf(p.D)] || dirOf(p.D)) : '') + '<br>Spanne ' + fmt(p.W.min) + '–' + fmt(p.W.max) + ' km/h' : '', p.W ? p.W.mean / 0.8 : null, '#6cb6ff');
+    h += stat('Böen', p.G ? 'bis ' + fmt(p.G.mean) + ' km/h' : '–', p.G ? windName(p.G.mean) + '<br>max. ' + fmt(p.G.max) + ' km/h in einzelnen Modellen' : '', p.G ? p.G.mean / 1.2 : null, '#b48cff');
+    h += stat('Bewölkung', p.C ? fmt(p.C.mean) + ' %' : '–', p.C ? 'Spanne ' + fmt(p.C.min) + '–' + fmt(p.C.max) + ' %' : '', p.C ? p.C.mean : null, '#9aa4b5');
+    h += stat('Luftfeuchte', p.RH ? fmt(p.RH.mean) + ' %' : '–', p.RH ? 'Spanne ' + fmt(p.RH.min) + '–' + fmt(p.RH.max) + ' %' : '', p.RH ? p.RH.mean : null, '#5fd2c8');
+    if (p.Sn && p.Sn.max >= 0.1) h += stat('Neuschnee', fmt(p.Sn.mean, 1) + ' cm', 'bis ' + fmt(p.Sn.max, 1) + ' cm in einzelnen Modellen');
+    if (p.th >= 10) h += stat('Gewitter', p.th + ' %', 'der Modelle sehen Gewitter', p.th, 'var(--severe)');
+    h += '</div>';
+    if (i > 0) h += '<p class="hsum">Regen von jetzt bis ' + hh(p.ts, off) + ' Uhr zusammen: <b>' + (sum >= 0.05 ? '⌀ ' + fmt(sum, 1) + ' mm' : 'trocken') + '</b></p>';
+    // alle Quellen dieser Stunde
+    const name = id => WK.SOURCES.find(s => s.id === id) || { name: id, org: '' };
+    const src = (p.src || []).slice().sort((a, b) => (b.p || 0) - (a.p || 0) || b.t - a.t);
+    if (src.length) {
+      h += '<details class="hsrc"><summary>Alle ' + src.length + ' Quellen für diese Stunde</summary><div class="detail"><table><tr><th>Modell</th><th></th><th class="n">Temp.</th><th class="n">mm</th><th class="n">Wind</th><th class="n">Böen</th></tr>' +
+        src.map(r => { const n = name(r.id); return '<tr><td>' + esc(n.name) + '<span class="org">' + esc(n.org) + '</span></td><td>' + (r.k ? WK.iconFor(r.k, p.night) : '') + '</td><td class="n">' + fmt(r.t, 1) + '°</td><td class="n">' + fmt(r.p, 1) + '</td><td class="n">' + fmt(r.w) + '</td><td class="n">' + fmt(r.g) + '</td></tr>'; }).join('') +
+        '<tr class="sum"><td>Durchschnitt</td><td>' + WK.iconFor(p.k, p.night) + '</td><td class="n">' + fmt(p.T.mean, 1) + '°</td><td class="n">' + fmt(p.P && p.P.mean, 1) + '</td><td class="n">' + fmt(p.W && p.W.mean) + '</td><td class="n">' + fmt(p.G && p.G.mean) + '</td></tr></table></div></details>';
+    }
+    return h + '</div>';
   }
 
   function todayHtml(cons) {
@@ -380,7 +425,17 @@
     $('#view-weather').onclick = e => {
       if (e.target.closest('#btnRefresh')) { const l = S.locs.find(x => x.id === S.active); if (l) refresh(l).then(notifyCheck); return; }
       if (e.target.closest('[data-go]')) { go(e.target.closest('[data-go]').dataset.go); return; }
-      if (e.target.closest('.detail')) return;
+      // Stunde antippen: nur das Detailfeld austauschen (Stundenleiste behält ihre Scroll-Position)
+      const hr = e.target.closest('[data-hour]');
+      if (hr) {
+        const ts = +hr.dataset.hour;
+        S.openHour = S.openHour === ts ? null : ts;
+        document.querySelectorAll('#view-weather .hr').forEach(x => x.classList.toggle('sel', +x.dataset.hour === S.openHour));
+        const box = document.getElementById('hourDetail');
+        if (box) { box.innerHTML = S.openHour != null && S.cons ? hourDetailHtml(S.cons, S.openHour) : ''; if (S.openHour != null) box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+        return;
+      }
+      if (e.target.closest('.detail') || e.target.closest('.hdet')) return;
       const d = e.target.closest('[data-day]'); if (!d) return;
       S.openDay = S.openDay === d.dataset.day ? null : d.dataset.day; renderWeather();
     };

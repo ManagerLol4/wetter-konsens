@@ -117,7 +117,7 @@
   async function fetchOpenMeteo(loc, models) {
     if (!models.length) return { offset: null, tz: null, series: {} };
     const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + loc.lat + '&longitude=' + loc.lon +
-      '&hourly=temperature_2m,precipitation,wind_gusts_10m,weather_code,cloud_cover,snowfall' +
+      '&hourly=temperature_2m,precipitation,wind_gusts_10m,weather_code,cloud_cover,snowfall,wind_speed_10m,wind_direction_10m,relative_humidity_2m,apparent_temperature' +
       '&models=' + models.join(',') + '&forecast_days=14&timezone=auto&timeformat=unixtime';
     const j = await getJSON(url, 25000);
     const h = j.hourly, series = {};
@@ -125,12 +125,14 @@
       const T = h['temperature_2m_' + m];
       if (!T) continue;
       const P = h['precipitation_' + m] || [], G = h['wind_gusts_10m_' + m] || [], W = h['weather_code_' + m] || [],
-        C = h['cloud_cover_' + m] || [], S = h['snowfall_' + m] || [];
+        C = h['cloud_cover_' + m] || [], S = h['snowfall_' + m] || [], WS = h['wind_speed_10m_' + m] || [], WD = h['wind_direction_10m_' + m] || [],
+        RH = h['relative_humidity_2m_' + m] || [], AT = h['apparent_temperature_' + m] || [];
       const pts = [];
       for (let i = 0; i < h.time.length; i++) {
         const t = num(T[i]);
         if (t == null) continue;
-        pts.push({ ts: h.time[i], t, p: num(P[i]), g: num(G[i]), c: num(C[i]), s: num(S[i]), k: wmoCat(W[i]) });
+        pts.push({ ts: h.time[i], t, p: num(P[i]), g: num(G[i]), c: num(C[i]), s: num(S[i]), k: wmoCat(W[i]),
+          w: num(WS[i]), d: num(WD[i]), rh: num(RH[i]), a: num(AT[i]) });
       }
       if (pts.length) series[m] = pts;
     }
@@ -149,6 +151,7 @@
         ts: Date.parse(e.time) / 1000, t: num(d.air_temperature), p: num(n1.details && n1.details.precipitation_amount),
         g: d.wind_speed_of_gust != null ? d.wind_speed_of_gust * 3.6 : null, c: num(d.cloud_area_fraction),
         s: null, k: yrCat(n1.summary && n1.summary.symbol_code),
+        w: d.wind_speed != null ? d.wind_speed * 3.6 : null, d: num(d.wind_from_direction), rh: num(d.relative_humidity), a: null,
       });
     }
     return pts.filter(p => p.t != null);
@@ -164,7 +167,8 @@
     for (const w of j.weather || []) {
       const ts = Date.parse(w.timestamp) / 1000;
       if (w.temperature == null) continue;
-      pts.push({ ts, t: w.temperature, p: num(w.precipitation), g: num(w.wind_gust_speed), c: num(w.cloud_cover), s: null, k: bsCat(w.icon, w.condition) });
+      pts.push({ ts, t: w.temperature, p: num(w.precipitation), g: num(w.wind_gust_speed), c: num(w.cloud_cover), s: null, k: bsCat(w.icon, w.condition),
+        w: num(w.wind_speed), d: num(w.wind_direction), rh: num(w.relative_humidity), a: null });
     }
     return pts;
   }
@@ -304,7 +308,17 @@
       const T = stats(arr.map(p => p.t)), P = stats(arr.map(p => p.p)), G = stats(arr.map(p => p.g)), C = stats(arr.map(p => p.c));
       const withP = arr.filter(p => p.p != null);
       const pp = withP.length ? Math.round(100 * withP.filter(p => p.p >= 0.1).length / withP.length) : 0;
-      return { ts, T, P, G, C, pp, n: arr.length, k: hourCat(arr.map(p => p.k || catFromCloud(p.c)).filter(Boolean), pp, T && T.mean), night: isNight(ts, off) };
+      // Windrichtung: Mittel über Vektoren (sonst ergäbe 350° und 10° fälschlich 180°)
+      let dx = 0, dy = 0, dn = 0;
+      for (const p of arr) if (p.d != null) { const wt = p.w != null ? Math.max(1, p.w) : 1; dx += Math.sin(p.d * Math.PI / 180) * wt; dy += Math.cos(p.d * Math.PI / 180) * wt; dn++; }
+      const D = dn && Math.hypot(dx, dy) > 0.01 ? (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360 : null;
+      const ks = arr.map(p => p.k).filter(Boolean);
+      return {
+        ts, T, P, G, C, pp, n: arr.length, k: hourCat(arr.map(p => p.k || catFromCloud(p.c)).filter(Boolean), pp, T && T.mean), night: isNight(ts, off),
+        W: stats(arr.map(p => p.w)), D, RH: stats(arr.map(p => p.rh)), A: stats(arr.map(p => p.a)), Sn: stats(arr.map(p => p.s)),
+        th: ks.length ? Math.round(100 * ks.filter(k => k === 'thunder').length / ks.length) : 0,
+        src: arr.map(p => ({ id: p.id, t: p.t, p: p.p, w: p.w, g: p.g, k: p.k })),
+      };
     }).filter(h => h.n >= 2);
 
     // Täglich
