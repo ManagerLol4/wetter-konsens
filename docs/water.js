@@ -1,0 +1,305 @@
+/* Wetter-Konsens – Modul Wasser: Pegel (PEGELONLINE), Abflussvorhersage (GloFAS über Open-Meteo), Talsperren (data/talsperren.json) */
+(function () {
+  'use strict';
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const fmt = (v, d) => window.WK && WK.fmt ? WK.fmt(v, d) : (v == null ? '–' : v.toFixed(d || 0).replace('.', ','));
+  const TTL = 15 * 60e3;
+  const PO = 'https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations';
+  const cache = new Map();   // Ort → { t, p: Promise<data> }
+  const series = new Map();  // Pegel-uuid → { t, status, pts, mnw, mhw, mw }
+  const open = new Set();    // aufgeklappte Pegel
+  let rerenderFn = null;
+  const bound = new WeakSet();
+
+  // ---------- Hilfen ----------
+  const getJson = async (url, opt) => {
+    const r = await fetch(url, opt);
+    if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+    return r.json();
+  };
+  function km(lat1, lon1, lat2, lon2) {
+    const R = 6371, rad = Math.PI / 180, dLa = (lat2 - lat1) * rad, dLo = (lon2 - lon1) * rad;
+    const a = Math.sin(dLa / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLo / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(a));
+  }
+  const kmTxt = d => d < 1 ? 'unter 1 km' : fmt(d, d < 10 ? 1 : 0) + ' km';
+  // PEGELONLINE schreibt Namen in Großbuchstaben: „KÖLN-DEUTZ“ → „Köln-Deutz“
+  const tc = s => String(s || '').toLowerCase().replace(/(^|[\s\-\/(.])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+  const big = v => v == null ? '–' : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString('de-DE') : fmt(v, Math.abs(v) < 10 ? 1 : 0);
+  const dDE = s => { const d = new Date(s); return isNaN(d) ? '' : d.toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric', year: 'numeric' }); };
+  const dShort = iso => { const p = iso.split('-'); return +p[2] + '.' + +p[1] + '.'; };
+  const isoDay = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const SPIN = '<svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3 M19.5 4.5v4.2h-4.2"/></svg>';
+
+  // ---------- Laden ----------
+  function load(loc) {
+    const key = loc.id != null ? String(loc.id) : loc.lat.toFixed(3) + ',' + loc.lon.toFixed(3);
+    const c = cache.get(key);
+    if (c && Date.now() - c.t < TTL) return c.p;
+    const p = Promise.allSettled([loadGauges(loc), loadFlood(loc), loadDams(loc)]).then(([g, f, d]) => ({
+      fetched: Date.now(),
+      gauges: g.status === 'fulfilled' ? g.value : { ok: false },
+      flood: f.status === 'fulfilled' ? f.value : { ok: false },
+      dams: d.status === 'fulfilled' ? d.value : { ok: false },
+    }));
+    cache.set(key, { t: Date.now(), p });
+    return p;
+  }
+
+  async function loadGauges(loc) {
+    const q = r => PO + '.json?latitude=' + loc.lat.toFixed(4) + '&longitude=' + loc.lon.toFixed(4) + '&radius=' + r + '&includeTimeseries=true&includeCurrentMeasurement=true';
+    let radius = 30, st = await getJson(q(30));
+    if (!st.length) { radius = 80; st = await getJson(q(80)); }
+    const list = st.filter(s => s.latitude != null && (s.timeseries || []).some(t => t.shortname === 'W'))
+      .map(s => {
+        const w = s.timeseries.find(t => t.shortname === 'W'), qq = s.timeseries.find(t => t.shortname === 'Q');
+        const wc = w.currentMeasurement || {}, qc = qq && qq.currentMeasurement;
+        return {
+          uuid: s.uuid, name: tc(s.longname), water: tc(s.water && s.water.longname), km: s.km, agency: tc(s.agency),
+          dist: km(loc.lat, loc.lon, s.latitude, s.longitude),
+          W: { v: wc.value, ts: wc.timestamp, state: wc.stateMnwMhw || 'unknown', unit: w.unit || 'cm' },
+          Q: qc && qc.value != null ? { v: qc.value, unit: qq.unit || 'm³/s' } : null,
+        };
+      })
+      .sort((a, b) => a.dist - b.dist).slice(0, 6);
+    // Trend der letzten 24 Std. – jede Station darf einzeln fehlen
+    const tr = await Promise.allSettled(list.map(s => getJson(PO + '/' + s.uuid + '/W/measurements.json?start=P1D')));
+    tr.forEach((r, i) => {
+      if (r.status !== 'fulfilled' || !r.value.length) return;
+      const m = r.value, a = m[0], b = m[m.length - 1];
+      list[i].trend = { d: b.value - a.value, h: Math.round((Date.parse(b.timestamp) - Date.parse(a.timestamp)) / 36e5) };
+    });
+    return { ok: true, radius, list };
+  }
+
+  // GloFAS-Raster (ca. 5 km): an der genauen Stelle liegt oft nur ein Bach. Daher 5×5 Zellen im Umkreis
+  // von etwa 10 km abfragen und die mit dem größten mittleren Abfluss nehmen (der größere Fluss in der Nähe).
+  async function loadFlood(loc) {
+    const la = [], lo = [], st = [-0.1, -0.05, 0, 0.05, 0.1];
+    for (const dy of st) for (const dx of st) { la.push((loc.lat + dy).toFixed(3)); lo.push((loc.lon + dx).toFixed(3)); }
+    const vars = 'river_discharge,river_discharge_median,river_discharge_mean,river_discharge_min,river_discharge_max,river_discharge_p25,river_discharge_p75';
+    const res = await getJson('https://flood-api.open-meteo.com/v1/flood?latitude=' + la.join(',') + '&longitude=' + lo.join(',') + '&daily=' + vars + '&past_days=7&forecast_days=30');
+    const all = (Array.isArray(res) ? res : [res]).filter(r => r && r.daily && r.daily.time);
+    const avg = a => { const v = a.filter(x => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : -1; };
+    let best = null;
+    for (const r of all) {
+      const m = avg(r.daily.river_discharge_median || r.daily.river_discharge || []);
+      const d = km(loc.lat, loc.lon, r.latitude, r.longitude);
+      if (!best || m > best.m * 1.02 || (m >= best.m * 0.98 && d < best.d)) best = { r, m, d };
+    }
+    if (!best || best.m < 0) return { ok: false, empty: true };
+    const D = best.r.daily, pick = (k, i) => D[k] ? D[k][i] : null;
+    const days = D.time.map((t, i) => {
+      const med = pick('river_discharge_median', i) != null ? pick('river_discharge_median', i) : pick('river_discharge_mean', i) != null ? pick('river_discharge_mean', i) : pick('river_discharge', i);
+      return { t, med, mean: pick('river_discharge_mean', i), min: pick('river_discharge_min', i), max: pick('river_discharge_max', i),
+        p25: pick('river_discharge_p25', i), p75: pick('river_discharge_p75', i) };
+    }).filter(d => d.med != null);
+    const today = isoDay(new Date());
+    let ti = days.findIndex(d => d.t === today);
+    if (ti < 0) ti = Math.min(7, days.length - 1);
+    return { ok: days.length > 5, lat: best.r.latitude, lon: best.r.longitude, dist: best.d, days, ti };
+  }
+
+  async function loadDams(loc) {
+    let j;
+    try { j = await getJson('data/talsperren.json', { cache: 'no-cache' }); }
+    catch (e) { return { ok: false, missing: true }; } // Datei gibt es (noch) nicht: Abschnitt still weglassen
+    const list = (j.reservoirs || []).filter(r => r.lat != null && r.lon != null)
+      .map(r => Object.assign({}, r, { dist: km(loc.lat, loc.lon, r.lat, r.lon) }))
+      .filter(r => r.dist <= 150).sort((a, b) => a.dist - b.dist).slice(0, 8);
+    return { ok: true, updated: j.updated, list };
+  }
+
+  // 7-Tage-Verlauf eines Pegels, erst beim Aufklappen
+  function loadSeries(uuid) {
+    const c = series.get(uuid);
+    if (c && (c.status === 'loading' || Date.now() - c.t < TTL)) return;
+    const e = { t: Date.now(), status: 'loading' };
+    series.set(uuid, e);
+    Promise.allSettled([getJson(PO + '/' + uuid + '/W/measurements.json?start=P7D'), getJson(PO + '/' + uuid + '/W.json?includeCharacteristicValues=true')]).then(([m, cv]) => {
+      if (m.status !== 'fulfilled' || !m.value.length) { e.status = 'err'; e.t = Date.now() - TTL + 60e3; }
+      else {
+        e.status = 'ok';
+        e.pts = m.value.filter(p => p.value != null).map(p => [Date.parse(p.timestamp), p.value]);
+        const vals = cv.status === 'fulfilled' ? cv.value.characteristicValues || [] : [];
+        const g = k => { const x = vals.find(v => v.shortname === k); return x && x.value != null ? x.value : null; };
+        e.mnw = g('MNW'); e.mhw = g('MHW'); e.mw = g('MW');
+      }
+      if (rerenderFn) rerenderFn();
+    });
+  }
+
+  // ---------- Darstellung ----------
+  function html(data, loc) {
+    if (!data) return '<section class="sec wt"><div class="sec-h"><h2>Wasser</h2><span>' + esc(loc && loc.name ? loc.name : '') + '</span></div>' +
+      '<div class="wt-load"><span class="spin">' + SPIN + '</span>Lade Pegel, Abflussvorhersage und Talsperren …</div></section>';
+    return gaugesHtml(data.gauges) + floodHtml(data.flood) + damsHtml(data.dams);
+  }
+
+  const STATE = { low: ['Niedrigwasser', 'low'], normal: ['normal', 'norm'], high: ['Hochwasser', 'high'], 'out-dated': ['Messwert veraltet', 'old'] };
+
+  function gaugesHtml(g) {
+    const head = '<section class="sec wt"><div class="sec-h"><h2>Pegel in der Nähe</h2><span>nur Bundeswasserstraßen</span></div>';
+    const note = '<p class="wt-note">Messwerte der Wasserstraßen- und Schifffahrtsverwaltung (PEGELONLINE). Kleinere Flüsse und Bäche fehlen hier, dafür sind die Länder zuständig.</p>';
+    if (!g || !g.ok) return head + '<p class="wt-msg">Pegeldaten gerade nicht erreichbar. Bitte später noch einmal aktualisieren.</p></section>';
+    if (!g.list.length) return head + '<p class="wt-msg">Im Umkreis von 80 km gibt es keinen Pegel an einer Bundeswasserstraße.</p>' + note + '</section>';
+    const rows = g.list.map(s => {
+      const st = STATE[s.W.state], isOpen = open.has(s.uuid);
+      const age = s.W.ts ? (Date.now() - Date.parse(s.W.ts)) / 36e5 : null;
+      let trend = '';
+      if (s.trend) {
+        const d = s.trend.d, a = Math.abs(d);
+        trend = a < 3 ? 'gleichbleibend' : (d > 0 ? 'steigt, ' : 'fällt, ') + (d > 0 ? '+' : '−') + fmt(a) + ' cm in ' + (s.trend.h >= 20 ? '24' : s.trend.h) + ' Std.';
+      }
+      const sub = [kmTxt(s.dist) + ' entfernt'];
+      if (s.Q) sub.push('Abfluss ' + big(s.Q.v) + '\u00a0' + s.Q.unit);
+      if (age != null && age > 3) sub.push('Stand ' + new Date(s.W.ts).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' Uhr');
+      return '<div class="wt-gw' + (isOpen ? ' open' : '') + '"><button class="wt-g" data-wt-st="' + esc(s.uuid) + '" aria-expanded="' + isOpen + '">' +
+        '<span class="wt-gn"><b>' + esc(s.water) + '</b> ' + esc(s.name) + '<small>' + esc(sub.join(', ')) + '</small></span>' +
+        '<span class="wt-gv"><span class="wt-w">' + (s.W.v != null ? fmt(s.W.v) : '–') + '<small> ' + esc(s.W.unit) + '</small></span>' +
+        (trend ? '<small class="wt-tr' + (s.trend.d >= 3 ? ' up' : s.trend.d <= -3 ? ' dn' : '') + '">' + esc(trend) + '</small>' : '') +
+        (st ? '<small class="wt-st ' + st[1] + '">' + st[0] + '</small>' : '') + '</span></button>' +
+        (isOpen ? '<div class="wt-det">' + seriesHtml(s) + '</div>' : '') + '</div>';
+    }).join('');
+    return head + (g.radius > 30 ? '<p class="wt-msg">Im Umkreis von 30 km gibt es keinen Pegel, daher bis 80 km gesucht.</p>' : '') +
+      '<div class="wt-gl">' + rows + '</div>' + note + '</section>';
+  }
+
+  function seriesHtml(s) {
+    const e = series.get(s.uuid);
+    if (!e || e.status === 'loading') return '<div class="wt-load sm"><span class="spin">' + SPIN + '</span>Lade Verlauf der letzten 7 Tage …</div>';
+    if (e.status === 'err') return '<p class="wt-msg">Verlauf gerade nicht abrufbar. Zum erneuten Versuch zu- und wieder aufklappen.</p>';
+    const P = e.pts.filter((p, i) => i % 4 === 0 || i === e.pts.length - 1); // stündlich reicht
+    if (P.length < 3) return '<p class="wt-msg">Zu wenige Messwerte für einen Verlauf.</p>';
+    const W = 360, top = 14, ch = 110, Hh = top + ch + 20;
+    const t1 = Date.now(), t0 = t1 - 7 * 864e5;
+    let lo = Math.min(...P.map(p => p[1])), hi = Math.max(...P.map(p => p[1]));
+    const span0 = Math.max(hi - lo, 20);
+    // MNW/MHW nur einbeziehen, wenn sie das Bild nicht völlig stauchen
+    const refs = [['MNW', e.mnw, 'mnw'], ['MHW', e.mhw, 'mhw']].filter(r => r[1] != null);
+    const shown = refs.filter(r => r[1] >= lo - span0 * 1.5 && r[1] <= hi + span0 * 1.5);
+    shown.forEach(r => { lo = Math.min(lo, r[1]); hi = Math.max(hi, r[1]); });
+    const pad = Math.max((hi - lo) * 0.12, 5); lo -= pad; hi += pad;
+    const x = t => ((t - t0) / (t1 - t0) * W).toFixed(1), y = v => (top + (hi - v) / (hi - lo) * ch).toFixed(1);
+    const path = 'M' + P.map(p => x(Math.max(p[0], t0)) + ' ' + y(p[1])).join('L');
+    const area = path + 'L' + x(Math.max(P[P.length - 1][0], t0)) + ' ' + (top + ch) + 'L' + x(Math.max(P[0][0], t0)) + ' ' + (top + ch) + 'Z';
+    let ticks = '';
+    const d = new Date(t0); d.setHours(0, 0, 0, 0);
+    for (d.setDate(d.getDate() + 1); d.getTime() < t1; d.setDate(d.getDate() + 1)) {
+      const xx = x(d.getTime());
+      ticks += '<line class="wt-grid" x1="' + xx + '" x2="' + xx + '" y1="' + top + '" y2="' + (top + ch) + '"/>' +
+        (xx < W - 30 ? '<text x="' + (+xx + 3) + '" y="' + (Hh - 4) + '">' + d.toLocaleDateString('de-DE', { weekday: 'short' }).replace('.', '') + '</text>' : '');
+    }
+    const lines = shown.map(r => '<line class="wt-ref ' + r[2] + '" x1="0" x2="' + W + '" y1="' + y(r[1]) + '" y2="' + y(r[1]) + '"/>' +
+      '<text class="wt-reft" x="' + (W - 2) + '" y="' + (+y(r[1]) - 4).toFixed(1) + '" text-anchor="end">' + r[0] + ' ' + fmt(r[1]) + '</text>').join('');
+    const yl = '<text x="2" y="' + (top + 10) + '">' + fmt(hi) + ' cm</text><text x="2" y="' + (top + ch - 4) + '">' + fmt(lo) + '</text>';
+    const vmin = Math.min(...P.map(p => p[1])), vmax = Math.max(...P.map(p => p[1]));
+    const svg = '<svg viewBox="0 0 ' + W + ' ' + Hh + '" role="img" aria-label="Wasserstand ' + esc(s.water + ' ' + s.name) + ' in den letzten 7 Tagen, zwischen ' + fmt(vmin) + ' und ' + fmt(vmax) + ' Zentimetern">' +
+      '<line class="wt-grid" x1="0" x2="' + W + '" y1="' + (top + ch) + '" y2="' + (top + ch) + '"/>' + ticks + lines +
+      '<path class="wt-area" d="' + area + '"/><path class="wt-line" d="' + path + '"/>' + yl + '</svg>';
+    const hidden = refs.filter(r => shown.indexOf(r) < 0);
+    let cap = 'Wasserstand der letzten 7 Tage, ' + fmt(vmin) + ' bis ' + fmt(vmax) + ' cm.';
+    const NAME = { MNW: 'mittleres Niedrigwasser (MNW)', MHW: 'mittleres Hochwasser (MHW)' };
+    if (shown.length) cap += ' Gestrichelt: ' + shown.map(r => NAME[r[0]]).join(' und ') + '.';
+    if (hidden.length) cap += ' ' + hidden.map(r => (r[0] === 'MHW' ? 'Mittleres Hochwasser' : 'Mittleres Niedrigwasser') + ' liegt bei ' + fmt(r[1]) + ' cm').join(', ') + '.';
+    if (!refs.length) cap += ' Für diesen Pegel gibt es keine Kennwerte für Niedrig- und Hochwasser.';
+    else if (e.mw != null) cap += ' Mittlerer Wasserstand ' + fmt(e.mw) + ' cm.';
+    return '<div class="wt-chart">' + svg + '</div><p class="wt-cap">' + esc(cap) + '</p>';
+  }
+
+  function floodHtml(f) {
+    const head = '<section class="sec wt"><div class="sec-h"><h2>Abflussvorhersage</h2><span>nächste 30 Tage</span></div>';
+    if (!f || !f.ok) return head + '<p class="wt-msg">' + (f && f.empty ? 'Für diesen Ort liefert das Abflussmodell keine Werte.' : 'Abflussvorhersage gerade nicht erreichbar. Bitte später noch einmal aktualisieren.') + '</p></section>';
+    const D = f.days, ti = f.ti, now = D[ti];
+    const win = (a, b) => { const v = D.slice(a, b).map(d => d.med); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
+    const soon = win(ti + 2, ti + 5), base = now.med || 0.001;
+    let line, more = '';
+    if (soon == null) line = 'Für die nächsten Tage liegen keine Werte vor.';
+    else {
+      const r = soon / base;
+      line = r > 1.5 ? 'Der Abfluss steigt in den nächsten Tagen deutlich.' : r > 1.1 ? 'Der Abfluss steigt in den nächsten Tagen leicht.' :
+        r < 0.67 ? 'Der Abfluss geht in den nächsten Tagen deutlich zurück.' : r < 0.9 ? 'Der Abfluss geht in den nächsten Tagen leicht zurück.' : 'Der Abfluss bleibt in den nächsten Tagen etwa gleich.';
+    }
+    const w2 = D[Math.min(ti + 14, D.length - 1)];
+    if (w2 && w2.p25 != null && w2.p75 != null && w2.med > 0 && (w2.p75 - w2.p25) / w2.med > 0.8) more += ' Ab der zweiten Woche gehen die Modellläufe weit auseinander.';
+    const peak = D.slice(ti + 1).reduce((a, d) => d.max != null && (!a || d.max > a.max) ? d : a, null);
+    if (peak && peak.max > base * 2.5 && peak.max > 5) more += ' Einzelne Läufe zeigen bis ' + big(peak.max) + '\u00a0m³/s (um den ' + dShort(peak.t) + ').';
+    const d7 = D[Math.min(ti + 7, D.length - 1)];
+    const stats = '<div class="stats"><div class="stat"><div class="k">Heute</div><div class="v">' + big(now.med) + '<small class="wt-u"> m³/s</small></div><div class="s">Modellwert, nicht gemessen</div></div>' +
+      '<div class="stat"><div class="k">In 7 Tagen (' + dShort(d7.t) + ')</div><div class="v">' + big(d7.med) + '<small class="wt-u"> m³/s</small></div><div class="s">' +
+      (d7.p25 != null && d7.p75 != null ? 'Wahrscheinlich ' + big(d7.p25) + ' bis ' + big(d7.p75) : '') + '</div></div></div>';
+    const small = f.days.reduce((m, d) => Math.max(m, d.med), 0) < 2;
+    return head + '<p class="wt-lead">' + esc(line) + '</p>' + (more ? '<p class="wt-sub">' + esc(more.trim()) + '</p>' : '') + plume(D, ti) + stats +
+      '<p class="wt-note">Modellrechnung GloFAS (Copernicus) auf grobem Raster von etwa 5 km. Gezeigt wird der größte Fluss im Umkreis von rund 10 km (' + kmTxt(f.dist) + ' vom Ort)' +
+      (small ? ', hier offenbar nur ein kleines Gewässer' : '') + '. Die Werte können deutlich von Pegelmessungen abweichen.</p></section>';
+  }
+
+  // Fächer wie der Modellfächer: Band min–max hell, p25–p75 dunkler, Median als Linie, Markierung „heute“
+  function plume(D, ti) {
+    const W = 360, top = 16, ch = 120, Hh = top + ch + 20, n = D.length;
+    const val = (d, k) => d[k] != null ? d[k] : d.med;
+    // Ausreißer einzelner Läufe sollen den Fächer nicht plattdrücken: oben kappen, wenn sie weit über der mittleren Hälfte liegen
+    const hiAll = Math.max(...D.map(d => val(d, 'max'))), hiCore = Math.max(...D.map(d => Math.max(val(d, 'p75'), d.med))) * 1.6;
+    const cut = hiAll > hiCore;
+    let hi = (cut ? hiCore : hiAll) * 1.08, lo = 0;
+    if (hi <= 0) hi = 1;
+    const x = i => (i / (n - 1) * W).toFixed(1), y = v => (top + (hi - Math.min(v, hi)) / (hi - lo) * ch).toFixed(1);
+    const band = (a, b) => D.map((d, i) => x(i) + ',' + y(val(d, a))).join(' ') + ' ' + D.map((d, i) => x(i) + ',' + y(val(d, b))).reverse().join(' ');
+    const med = 'M' + D.map((d, i) => x(i) + ' ' + y(d.med)).join('L');
+    let ticks = '';
+    D.forEach((d, i) => {
+      if (i === ti || (i - ti) % 7 !== 0 || i <= 0 || i >= n - 3) return;
+      ticks += '<line class="wt-grid" x1="' + x(i) + '" x2="' + x(i) + '" y1="' + top + '" y2="' + (top + ch) + '"/><text x="' + x(i) + '" y="' + (Hh - 4) + '" text-anchor="middle">' + dShort(d.t) + '</text>';
+    });
+    const nowx = x(ti);
+    const axis = '<text x="2" y="' + (top + 10) + '">' + big(hi) + ' m³/s</text>';
+    const iPk = D.reduce((a, d, i) => i >= ti && d.med > D[a].med ? i : a, ti);
+    const pk = iPk !== ti ? '<text class="wt-ext" x="' + x(iPk) + '" y="' + (+y(D[iPk].med) - 6).toFixed(1) + '" text-anchor="' + (iPk > n - 4 ? 'end' : 'middle') + '">' + big(D[iPk].med) + '</text>' : '';
+    return '<div class="wt-chart wt-fl"><svg viewBox="0 0 ' + W + ' ' + Hh + '" role="img" aria-label="Abflussvorhersage für 30 Tage, heute ' + big(D[ti].med) + ' Kubikmeter pro Sekunde, Höchstwert im Median ' + big(D[iPk].med) + '">' +
+      '<line class="wt-grid" x1="0" x2="' + W + '" y1="' + (top + ch) + '" y2="' + (top + ch) + '"/>' + ticks +
+      '<polygon class="wt-b1" points="' + band('min', 'max') + '"/><polygon class="wt-b2" points="' + band('p25', 'p75') + '"/>' +
+      '<line class="wt-now" x1="' + nowx + '" x2="' + nowx + '" y1="' + (top - 6) + '" y2="' + (top + ch) + '"/>' +
+      '<text x="' + nowx + '" y="' + (Hh - 4) + '" text-anchor="middle">heute</text><text x="0" y="' + (Hh - 4) + '">' + dShort(D[0].t) + '</text>' +
+      '<path class="wt-med" d="' + med + '"/>' + pk + axis + '</svg>' +
+      '<div class="wt-key"><span><i class="k1"></i>Spanne aller Läufe</span><span><i class="k2"></i>Mittlere Hälfte</span><span><i class="k3"></i>Median</span>' + (cut ? '<span>Spitzen einzelner Läufe oben abgeschnitten</span>' : '') + '</div></div>';
+  }
+
+  function damsHtml(d) {
+    if (!d || !d.ok) return ''; // keine Datei oder nicht lesbar: still weglassen
+    const head = '<section class="sec wt"><div class="sec-h"><h2>Talsperren</h2><span>' + (d.updated ? 'Stand ' + esc(dDE(d.updated)) : 'Füllstand') + '</span></div>';
+    if (!d.list.length) return head + '<p class="wt-msg">Für diese Region sind noch keine Talsperrendaten eingebunden.</p></section>';
+    const rows = d.list.map(r => {
+      let pc = r.percent != null ? r.percent : r.volume_hm3 != null && r.capacity_hm3 ? r.volume_hm3 / r.capacity_hm3 * 100 : null;
+      const w = pc == null ? 0 : Math.max(0, Math.min(100, pc));
+      const vol = r.volume_hm3 != null && r.capacity_hm3 != null ? fmt(r.volume_hm3, 1) + ' von ' + fmt(r.capacity_hm3, 1) + ' Mio. m³' : r.capacity_hm3 != null ? 'Stauraum ' + fmt(r.capacity_hm3, 1) + ' Mio. m³' : '';
+      const meta = [kmTxt(r.dist) + ' entfernt', r.operator, r.date ? 'Stand ' + dDE(r.date) : ''].filter(Boolean).join(', ');
+      const name = r.source_url && /^https?:\/\//.test(r.source_url) ? '<a href="' + esc(r.source_url) + '" target="_blank" rel="noopener">' + esc(r.name) + '</a>' : esc(r.name);
+      return '<div class="wt-r"><div class="wt-rh"><span class="wt-rn">' + name + '</span><span class="wt-rp">' + (pc == null ? '–' : fmt(pc)) + '<small> %</small></span></div>' +
+        '<div class="wt-bar" role="img" aria-label="' + esc(r.name) + ' zu ' + (pc == null ? 'unbekannt' : fmt(pc) + ' Prozent') + ' gefüllt"><i style="width:' + w.toFixed(1) + '%"></i></div>' +
+        '<div class="wt-rs">' + esc(vol) + (vol ? '<br>' : '') + esc(meta) + '</div></div>';
+    }).join('');
+    return head + '<div class="wt-rl">' + rows + '</div><p class="wt-note">Füllstände nach Angaben der Betreiber, Entfernung bis 150 km vom Ort.</p></section>';
+  }
+
+  // ---------- Klicks ----------
+  function bind(rootEl, rerender) {
+    rerenderFn = rerender;
+    if (!rootEl || bound.has(rootEl)) return;
+    bound.add(rootEl);
+    rootEl.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-wt-st]');
+      if (!b || !rootEl.contains(b)) return;
+      const id = b.getAttribute('data-wt-st');
+      if (open.has(id)) open.delete(id);
+      else {
+        open.add(id);
+        const e = series.get(id);
+        if (e && e.status === 'err') series.delete(id);
+        loadSeries(id);
+      }
+      if (rerenderFn) rerenderFn();
+    });
+  }
+
+  window.WKWater = { load, html, bind };
+})();

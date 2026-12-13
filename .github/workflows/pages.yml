@@ -30,6 +30,14 @@ jobs:
           node-version: 22
       - name: NINA-Warnungen holen
         run: node scripts/nina.mjs
+      - name: Talsperren-Füllstände holen (höchstens einmal pro Stunde bei den Betreibern)
+        run: node scripts/talsperren.mjs
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Pollenflug-Gefahrenindex DWD holen
+        run: node scripts/pollen.mjs
+        continue-on-error: true
+        timeout-minutes: 3
       - name: Regen-Vorhersage ICON-EU holen (DWD-Server ist oft langsam)
         run: node scripts/icon.mjs
         continue-on-error: true

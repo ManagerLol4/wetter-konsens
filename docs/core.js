@@ -41,6 +41,7 @@
     dwdMin: 'minor',
     nina: true,              // Warnungen des Bevölkerungsschutzes (MoWaS, KATWARN, BIWAPP, Hochwasser, Polizei)         // minor | moderate | severe | extreme
     lookaheadDays: 2,        // für Ereignis-Hinweise
+    extended: false,         // erweiterter Modus: Bereich Umwelt (Pegel, Talsperren, Luft, Wahrscheinlichkeiten) und alle Modelle als Linien
   };
 
   // ---------- Wetterkategorien ----------
@@ -222,7 +223,9 @@
     return { updated: j.updated, list: hit.map(w => ({ ...w, polygons: undefined })) };
   }
 
-  async function fetchAll(loc, settings) {
+  // prev: zuletzt gespeicherte Daten des Ortes. Fällt eine Quelle aus (z. B. HTTP 429 bei Open-Meteo),
+  // werden ihre Werte von dort übernommen, solange sie höchstens 6 Std. alt sind.
+  async function fetchAll(loc, settings, prev) {
     settings = Object.assign({}, DEFAULT_SETTINGS, settings || {});
     const off = settings.disabled || [];
     const om = OM_MODELS.map(m => m.id).filter(id => !off.includes(id));
@@ -251,7 +254,16 @@
     }
     const alerts = alR.status === 'fulfilled' ? alR.value : [];
     if (alR.status !== 'fulfilled') status.dwd = 'Fehler: ' + alR.reason.message;
-    return { v: DATA_VERSION, fetched: Date.now(), offset, tz, series, alerts, nina, status };
+    const kept = {};
+    if (prev && prev.series && (prev.v || 1) >= DATA_VERSION && Date.now() - prev.fetched < 6 * 3600e3) {
+      for (const [id, pts] of Object.entries(prev.series)) {
+        if (series[id] || off.includes(id) || !/^Fehler/.test(status[id] || '')) continue;
+        series[id] = pts; kept[id] = (prev.kept && prev.kept[id]) || prev.fetched;
+        status[id] = 'älterer Stand';
+      }
+      if (omR.status !== 'fulfilled' && prev.offset != null) { offset = prev.offset; tz = prev.tz; }
+    }
+    return { v: DATA_VERSION, fetched: Date.now(), offset, tz, series, alerts, nina, status, kept };
   }
 
   // ---------- Konsens ----------
@@ -519,7 +531,7 @@
     for (const loc of locs) {
       let data = preloaded && preloaded[loc.id];
       if (!data || now - data.fetched > 20 * 60e3) {
-        try { data = await fetchAll(loc, settings); await save('data_' + loc.id, data); } catch (e) { continue; }
+        try { data = await fetchAll(loc, settings, data || await load('data_' + loc.id, null)); await save('data_' + loc.id, data); } catch (e) { continue; }
       }
       const cons = consensus(data);
       for (const e of events(loc, data, cons, settings)) {

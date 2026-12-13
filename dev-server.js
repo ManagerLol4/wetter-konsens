@@ -1,7 +1,7 @@
 ﻿// Kleiner Testserver nur für den PC: node dev-server.js  ->  http://localhost:8765
 const http = require('http'), fs = require('fs'), path = require('path');
 const root = path.join(__dirname, 'docs');
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.css': 'text/css', '.json': 'application/json' };
 http.createServer((req, res) => {
   let p = decodeURIComponent(req.url.split('?')[0]);
   if (p.endsWith('/')) p += 'index.html';

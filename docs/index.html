@@ -15,6 +15,9 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/barlow@5/600.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/barlow-condensed@5/300.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/barlow-condensed@5/500.css">
+<link rel="stylesheet" href="extras.css">
+<link rel="stylesheet" href="water.css">
+<link rel="stylesheet" href="atmo.css">
 <style>
 /* Farben: Nebelgrau als Grund, Tinte für Text, Farbe nur wo sie etwas bedeutet (Regen, Temperatur, Warnstufe) */
 :root {
@@ -56,6 +59,7 @@ a { color: var(--rain); }
 nav.bottom { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1000; display: flex; justify-content: space-around;
   height: calc(var(--nav-h) + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
   background: var(--paper); border-top: 1px solid var(--rule); }
+nav.bottom button[hidden] { display: none; }
 nav.bottom button { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--muted); font-size: 12px; font-weight: 500; }
 nav.bottom button::before { content: ""; position: absolute; top: -1px; left: 30%; right: 30%; height: 2px; background: transparent; }
 nav.bottom button.on { color: var(--ink); }
@@ -257,6 +261,9 @@ nav.bottom .badge { position: absolute; top: 7px; left: calc(50% + 6px); backgro
 
 .toast { position: fixed; left: 50%; bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--paper); padding: 10px 16px; border-radius: 8px; z-index: 2000; font-size: 15px; display: none; max-width: 90vw; }
 
+/* ---------- Bereich Umwelt (erweiterter Modus) ---------- */
+.envwrap .envcol > .sec:first-child { margin-top: 18px; }
+
 /* ---------- Tablet & Desktop: Seitenleiste statt Leiste unten ---------- */
 @media (min-width: 760px) {
   :root { --rail: 92px; }
@@ -296,20 +303,27 @@ nav.bottom .badge { position: absolute; top: 7px; left: calc(50% + 6px); backgro
   .wx .hero-side .wi { font-size: 52px; }
   .wx .cond { font-size: 22px; }
   .wx .plume { margin-top: 26px; }
-  .wx .stats { grid-template-columns: repeat(4, 1fr); }
-  .wx .stats .stat:nth-child(-n+4) { border-top: 0; padding-top: 2px; }
+  .wx .stats.st4 { grid-template-columns: repeat(4, 1fr); }
+  .wx .stats.st4 .stat:nth-child(-n+4) { border-top: 0; padding-top: 2px; }
+  .wx .ex-sunsec .stats { grid-template-columns: repeat(3, 1fr); }
+  .wx .ex-sunsec .stats .stat:nth-child(-n+3) { border-top: 0; padding-top: 2px; }
+  .wx .ex-sp, .wx .ex-arc { max-width: 620px; }
   .wx .hdet .stats { grid-template-columns: repeat(3, 1fr); }
   .wx .hdet .stats .stat { border-top: 1px solid var(--rule2); padding-top: 10px; }
   .wx .hdet .stats .stat:nth-child(-n+3) { border-top: 0; padding-top: 2px; }
   .foot { max-width: 1320px; padding: 28px 40px 8px; }
   #loclist { display: grid; grid-template-columns: 1fr 1fr; column-gap: 32px; }
-  #view-places .ph, #view-places .wrap { max-width: 980px; }
+  #view-places .ph, #view-places .wrap, #view-env .ph { max-width: 1320px; }
+  #view-env .ph { padding-left: 40px; padding-right: 40px; }
+  .envwrap { display: grid; grid-template-columns: 1fr 1fr; column-gap: 56px; max-width: 1320px; padding: 0 40px; }
+  .envwrap .envcol { min-width: 0; }
 }
 </style>
 </head>
 <body>
 <section class="view on" id="view-weather"></section>
 <section class="view" id="view-map"><div id="mapWrap"></div></section>
+<section class="view" id="view-env"></section>
 <section class="view" id="view-alerts"></section>
 <section class="view" id="view-places"></section>
 <section class="view" id="view-settings"></section>
@@ -317,6 +331,7 @@ nav.bottom .badge { position: absolute; top: 7px; left: calc(50% + 6px); backgro
 <nav class="bottom">
   <button data-view="weather" class="on"><svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5h10.2a3.6 3.6 0 0 0 .4-7.18 5.4 5.4 0 0 0-10.3-1A4.1 4.1 0 0 0 7 18.5z"/></svg>Wetter</button>
   <button data-view="map"><svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5l5.5-2 6 2 5.5-2v13l-5.5 2-6-2-5.5 2z M9 4.5v13 M15 6.5v13"/></svg>Karten</button>
+  <button data-view="env" hidden><svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5c3 4 5.5 7 5.5 10a5.5 5.5 0 0 1-11 0c0-3 2.5-6 5.5-10z M9.2 14.2a2.8 2.8 0 0 0 2.8 2.8"/></svg>Umwelt</button>
   <button data-view="alerts"><svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.8l9 16H3z M12 10v4.5 M12 17.3v.01"/></svg>Warnungen<span class="badge" id="alertBadge" hidden></span></button>
   <button data-view="places"><svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>Orte</button>
   <button data-view="settings"><svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10 M18 7h2 M4 17h2 M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Mehr</button>
@@ -324,6 +339,7 @@ nav.bottom .badge { position: absolute; top: 7px; left: calc(50% + 6px); backgro
 <div class="toast" id="toast"></div>
 
 <script src="core.js"></script>
+<script src="extras.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -45,6 +45,7 @@
     if (q.get('loc')) S.active = q.get('loc');
     if (!S.locs.find(l => l.id === S.active)) S.active = S.locs[0] && S.locs[0].id;
     bind();
+    extendedNav();
     go(S.locs.length ? (q.get('view') || 'weather') : 'places');
     await updateGps();
     refreshAll(false);
@@ -81,7 +82,7 @@
   async function refresh(loc) {
     S.loading[loc.id] = true; rerender();
     try {
-      const d = await WK.fetchAll(loc, S.settings);
+      const d = await WK.fetchAll(loc, S.settings, S.data[loc.id]);
       S.data[loc.id] = d;
       await WK.save('data_' + loc.id, d);
     } catch (e) { toast('Abruf fehlgeschlagen: ' + e.message); }
@@ -95,6 +96,7 @@
 
   // ---------- Navigation ----------
   function go(v) {
+    if (v === 'env' && !S.settings.extended) v = 'weather';
     S.view = v;
     document.querySelectorAll('.view').forEach(x => x.classList.toggle('on', x.id === 'view-' + v));
     document.querySelectorAll('nav.bottom button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
@@ -108,6 +110,7 @@
     else if (S.view === 'alerts') renderAlerts();
     else if (S.view === 'places') renderPlaces();
     else if (S.view === 'settings' && !$('#view-settings').innerHTML) renderSettings();
+    else if (S.view === 'env') renderEnv();
   }
 
   // ---------- Karte ----------
@@ -160,7 +163,8 @@
     }
     const cons = WK.consensus(data);
     const evs = WK.events({ ...loc, name: locName(loc) }, data, cons, S.settings);
-    v.innerHTML = '<div class="wx">' + heroHtml(loc, data, cons) + '<div class="wrap">' + warnStrip(evs) + hoursHtml(cons) + todayHtml(cons) + daysHtml(cons) + sourcesHtml(data) +
+    v.innerHTML = '<div class="wx">' + heroHtml(loc, data, cons) + '<div class="wrap">' + warnStrip(evs) + hoursHtml(cons) + extra('dryHtml', cons) + todayHtml(cons) + extra('sunHtml', cons, { ...loc, name: locName(loc) }) + daysHtml(cons) +
+      (S.settings.extended ? extra('spaghettiHtml', cons, WK.SOURCES) : '') + sourcesHtml(data) +
       '</div></div><div class="foot">Daten von <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0), <a href="https://api.met.no" target="_blank" rel="noopener">MET Norway</a> und dem DWD über <a href="https://brightsky.dev" target="_blank" rel="noopener">Bright Sky</a></div>';
   }
 
@@ -294,7 +298,7 @@
     const agreeCol = d.agree === 'hoch' ? 'var(--ok)' : d.agree === 'mittel' ? 'var(--warn)' : 'var(--severe)';
     const stat = (k, v, s, meter, col) => '<div class="stat"><div class="k">' + k + '</div><div class="v">' + v + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') +
       (meter != null ? '<div class="meter"><i style="width:' + meter + '%;background:' + col + '"></i></div>' : '') + '</div>';
-    return '<section class="sec"><div class="sec-h"><h2>Heute</h2><span>' + d.n + ' Quellen</span></div><div class="stats">' +
+    return '<section class="sec"><div class="sec-h"><h2>Heute</h2><span>' + d.n + ' Quellen</span></div><div class="stats st4">' +
       stat('Einigkeit der Modelle', d.agree.charAt(0).toUpperCase() + d.agree.slice(1), 'Temperatur ± ' + fmt(d.spread, 1) + ' °C', agreeVal, agreeCol) +
       stat('Regenrisiko', d.pp + ' %', d.P ? '⌀ ' + fmt(d.P.mean, 1) + ' mm (' + fmt(d.P.min, 1) + '–' + fmt(d.P.max, 1) + ')' : '', d.pp, 'var(--rain)') +
       stat('Windböen', d.G ? fmt(d.G.mean) + ' km/h' : '–', d.G ? 'bis ' + fmt(d.G.max) + ' km/h in einzelnen Modellen' : '', d.G ? Math.min(100, d.G.mean / 1.2) : null, 'var(--ink)') +
@@ -348,6 +352,51 @@
       '<div class="r"><span>Amtliche Warnungen <span class="muted">DWD</span></span><span class="' + (st.dwd ? 'na' : 'ok') + '">' + (st.dwd ? esc(st.dwd) : '✓') + '</span></div>' +
       '<div class="r"><span>NINA <span class="muted">Bevölkerungsschutz</span></span><span class="' + (st.nina === 'ok' ? 'ok' : 'na') + '">' + (st.nina === 'ok' ? '✓' : esc(st.nina || '–')) + '</span></div></div>' +
       '<p class="muted">Regionale Modelle (HARMONIE, ICON-CH2, MET Nordic …) rechnen nur für ihr Gebiet und wenige Tage voraus. Lange Vorhersagen beruhen daher auf weniger Quellen.</p></details>';
+  }
+
+  // ---------- Zusatzabschnitte (extras.js) ----------
+  // Fehler in einem Zusatzmodul dürfen die Wetterseite nicht leeren
+  function extra(fn, ...args) {
+    if (!window.WKExtras || !WKExtras[fn]) return '';
+    try { return WKExtras[fn](...args) || ''; } catch (e) { console.warn(fn, e); return ''; }
+  }
+
+  // ---------- Erweiterter Modus: Bereich Umwelt (water.js, atmo.js werden erst bei Bedarf geladen) ----------
+  function extendedNav() {
+    const b = document.querySelector('nav.bottom [data-view="env"]');
+    if (b) b.hidden = !S.settings.extended;
+    if (!S.settings.extended && S.view === 'env') go('weather');
+  }
+  let envLib = null;
+  function loadEnvLib() {
+    if (window.WKWater && window.WKAtmo) return Promise.resolve();
+    if (envLib) return envLib;
+    const one = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error(src)); document.head.appendChild(s); });
+    envLib = Promise.allSettled([one('water.js'), one('atmo.js')]).then(() => { envLib = null; });
+    return envLib;
+  }
+  const envData = {};
+  async function renderEnv() {
+    const v = $('#view-env'), loc = S.locs.find(l => l.id === S.active);
+    if (!loc) { v.innerHTML = '<div class="ph"><h1>Umwelt</h1><p>Füge zuerst unter Orte einen Ort hinzu.</p></div>'; return; }
+    const l = { id: loc.id, name: locName(loc), lat: loc.lat, lon: loc.lon };
+    await loadEnvLib();
+    const mods = [['water', window.WKWater], ['atmo', window.WKAtmo]];
+    const col = (key, mod) => {
+      if (!mod) return '<p class="muted">Dieser Teil konnte nicht geladen werden. Prüfe die Internetverbindung.</p>';
+      try { return mod.html(envData[key + l.id] || null, l); } catch (e) { console.warn(key, e); return '<p class="muted">Dieser Teil ist gerade nicht verfügbar.</p>'; }
+    };
+    const draw = () => {
+      if (S.view !== 'env' || S.active !== loc.id) return;
+      v.innerHTML = '<div class="ph"><h1>Umwelt</h1><p>Wasser, Luft und Wahrscheinlichkeiten für ' + esc(l.name) + '</p></div>' +
+        '<div class="wrap envwrap"><div class="envcol">' + col('water', window.WKWater) + '</div><div class="envcol">' + col('atmo', window.WKAtmo) + '</div></div>';
+      if (window.WKWater && WKWater.bind) WKWater.bind(v, draw);
+    };
+    draw();
+    for (const [key, mod] of mods) {
+      if (!mod || envData[key + l.id]) continue;
+      mod.load(l).then(d => { envData[key + l.id] = d; setTimeout(() => { delete envData[key + l.id]; }, 15 * 60e3); draw(); }).catch(e => console.warn(key, e));
+    }
   }
 
   // ---------- Warnungen ----------
@@ -419,6 +468,7 @@
     h += sw('snow', st.snow, 'Schnee') + '</div>';
     h += '<h2 class="grp">Schwellen</h2><div class="set">';
     h += nu('frost', 'Frost ab Tiefstwert ≤', '°C') + nu('heat', 'Hitze ab Höchstwert ≥', '°C') + nu('gust', 'Sturmböen ab', 'km/h') + nu('rainDay', 'Starkregen ab', 'mm/Tag') + nu('thunderShare', 'Gewitter, wenn ≥', '% Modelle') + nu('lookaheadDays', 'Vorausschau', 'Tage') + '</div>';
+    h += '<h2 class="grp">Anzeige</h2><div class="set">' + sw('extended', st.extended, 'Erweiterter Modus', 'Zusätzlicher Bereich Umwelt mit Pegeln, Abflussvorhersage, Talsperren, Luft, Pollen und Wahrscheinlichkeiten. Auf der Wetterseite zusätzlich alle Modelle als Linien.') + '</div>';
     h += '<h2 class="grp">Karte</h2><div class="set">';
     h += sw('mapEuOnly', st.mapEuOnly, 'Prognose nur aus ICON-EU', 'Regenradar ab ca. +2 Std.: einheitliche, kräftige Flächen. Aus = Abstufung und Blässe nach Einigkeit der 6 Modelle') + '</div>';
     h += '<h2 class="grp">Wetterquellen (' + WK.SOURCES.length + ')</h2>';
@@ -521,6 +571,7 @@
       await WK.save('settings', S.settings);
       if (k.startsWith('src_') || k === 'dwd' || k === 'nina') refreshAll(true);
       if (k === 'mapEuOnly' && window.WKMap) WKMap.setOptions({ euOnly: S.settings.mapEuOnly });
+      if (k === 'extended') { extendedNav(); if (S.settings.extended) loadEnvLib().catch(() => {}); }
     };
     $('#view-settings').onclick = async e => {
       if (e.target.id === 'btnPerm') {

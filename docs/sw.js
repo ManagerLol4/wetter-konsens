@@ -1,8 +1,8 @@
 /* Wetter-Konsens – Service Worker: Offline-Start, Hintergrund-Prüfung, Benachrichtigungen */
 importScripts('core.js');
 
-const SHELL = 'wk-shell-v19';
-const FILES = ['./', 'index.html', 'app.js', 'core.js', 'map.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge-96.png'];
+const SHELL = 'wk-shell-v20';
+const FILES = ['./', 'index.html', 'app.js', 'core.js', 'map.js', 'extras.js', 'extras.css', 'water.js', 'water.css', 'atmo.js', 'atmo.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge-96.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));

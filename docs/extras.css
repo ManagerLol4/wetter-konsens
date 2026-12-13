@@ -1,0 +1,57 @@
+/* Wetter-Konsens – Zusatz-Abschnitte (Sonne und Mond, trockene Zeiten, alle Modelle). Präfix .ex- */
+
+/* gemeinsame Diagramm-Grundlagen */
+.ex-arc svg, .ex-band svg, .ex-sp svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ex-arc text, .ex-band text, .ex-sp text { font: 500 11px var(--sans); fill: var(--muted); }
+.ex-grid { stroke: var(--rule); stroke-width: 1; }
+.ex-key { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--muted); margin: 6px 0 0; }
+.ex-key i { display: inline-block; width: 16px; height: 8px; margin-right: 5px; vertical-align: 0; border-radius: 1px; }
+.ex-note { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+
+/* ---------- Sonne und Mond ---------- */
+.ex-arc { margin: 0 -2px 10px; }
+.ex-nightbg { fill: var(--band); }
+.ex-hor { stroke: var(--muted); stroke-width: 1; }
+.ex-tick { stroke: var(--sun); stroke-width: 1.5; }
+.ex-path { fill: none; stroke: var(--sun); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.ex-path-lo { fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 2 3; opacity: .7; }
+.ex-sun { fill: var(--sun); stroke: var(--sheet); stroke-width: 2; }
+.ex-sun.ex-down { fill: var(--paper); stroke: var(--muted); stroke-width: 1.5; }
+.ex-moonrow { display: flex; align-items: center; gap: 10px; margin-top: 2px; }
+.ex-moon { width: 36px; height: 36px; flex: none; }
+.ex-moon .ex-dark { fill: var(--band); stroke: var(--rule); stroke-width: 1; }
+.ex-moon .ex-lit { fill: var(--ink); opacity: .85; }
+.ex-moonrow .v { margin-top: 0; }
+
+/* ---------- Trockene Zeiten ---------- */
+.ex-lead { margin: 0 0 12px; font-size: 15.5px; }
+.ex-lines { margin-bottom: 12px; }
+.ex-lines p { margin: 0; padding: 8px 0; border-top: 1px solid var(--rule2); font-size: 15px; }
+.ex-lines p:first-child { border-top: 0; padding-top: 0; }
+.ex-lines b { font-weight: 600; }
+.ex-dry { fill: var(--rule2); }
+.ex-wet { fill: var(--rain); }
+.ex-night { fill: var(--band); }
+.ex-mid { stroke: var(--ink); stroke-width: 1; opacity: .45; }
+.ex-k-dry { background: var(--rule2); box-shadow: inset 0 0 0 1px var(--rule); }
+.ex-k-wet { background: var(--rain); }
+.ex-k-night { background: var(--band); box-shadow: inset 0 0 0 1px var(--rule); }
+
+/* ---------- Alle Modelle ---------- */
+.ex-sp { margin: 0 -2px; }
+.ex-src { fill: none; stroke: var(--muted); stroke-width: 1; opacity: .45; stroke-linejoin: round; }
+.ex-src.ex-hi1 { stroke: var(--warn); opacity: 1; stroke-width: 1.6; }
+.ex-src.ex-hi2 { stroke: var(--rain); opacity: 1; stroke-width: 1.6; }
+.ex-mean { fill: none; stroke: var(--ink); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.ex-sp text.ex-lab { font: 600 12px var(--cond); }
+.ex-sp text.ex-hi1 { fill: var(--warn); }
+.ex-sp text.ex-hi2 { fill: var(--rain); }
+.ex-sp text.ex-labmean { fill: var(--ink); }
+.ex-k-src { height: 1.5px !important; vertical-align: 3px !important; background: var(--muted); opacity: .6; }
+.ex-k-mean { height: 2.6px !important; vertical-align: 3px !important; background: var(--ink); }
+.ex-devs { margin: 12px 0 0; font-size: 14px; color: var(--muted); }
+.ex-dev { display: block; padding: 6px 0 0; color: var(--ink); }
+.ex-dev i { display: inline-block; width: 14px; height: 3px; margin-right: 7px; vertical-align: 4px; border-radius: 1px; }
+.ex-dev i.ex-hi1 { background: var(--warn); }
+.ex-dev i.ex-hi2 { background: var(--rain); }
+.ex-dev b { font-weight: 600; }
