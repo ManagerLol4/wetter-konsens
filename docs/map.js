@@ -4,8 +4,7 @@
   'use strict';
   const GRID_MODELS = ['icon_seamless', 'ecmwf_ifs025', 'gfs_seamless', 'gem_seamless', 'meteofrance_seamless', 'ukmo_seamless'];
   const MODES = [
-    { id: 'radar_de', label: 'Radar DE', icon: '📡' },
-    { id: 'radar_world', label: 'Radar Europa', icon: '🌍' },
+    { id: 'radar', label: 'Regenradar', icon: '📡' },
     { id: 'rain_fc', label: 'Regen-Prognose', icon: '🌧️' },
     { id: 'temp', label: 'Temperatur', icon: '🌡️' },
     { id: 'lightning', label: 'Blitze', icon: '⚡' },
@@ -13,7 +12,7 @@
   // Ausdehnung des DWD-Radarverbunds (großzügig)
   const DWD_BOX = { w: 1.0, e: 19.5, s: 45.0, n: 56.6 };
 
-  let map, el, mode = 'radar_de', frames = [], idx = -1, timer = null, owned = [], hour = 0, refreshT = null, gridReq = 0;
+  let map, el, mode = 'radar', frames = [], idx = -1, timer = null, owned = [], hour = 0, refreshT = null, gridReq = 0;
   let BEFORE = null; // Wetter-Ebenen werden vor dieser Ebene (Grenzen) eingefügt
   const gridCache = new Map();
   let lastGrid = null;
@@ -28,7 +27,8 @@
   // ---------- Farben ----------
   const TSTOPS = [[-20, [120, 70, 170]], [-10, [70, 90, 210]], [-4, [70, 150, 235]], [0, [120, 205, 245]], [4, [110, 215, 190]], [8, [140, 220, 120]],
     [12, [210, 230, 100]], [16, [250, 215, 80]], [20, [252, 170, 60]], [25, [245, 115, 55]], [30, [220, 50, 60]], [38, [150, 20, 90]]];
-  const PSTOPS = [[0.1, [130, 200, 255]], [0.5, [70, 150, 250]], [1.5, [40, 95, 235]], [3, [110, 70, 225]], [6, [200, 60, 190]], [12, [240, 50, 80]]];
+  // gleiche Farbwelt wie das Radar: Grün → Gelb → Orange → Rot → Magenta
+  const PSTOPS = [[0.1, [126, 224, 138]], [0.5, [47, 184, 74]], [1.5, [240, 224, 64]], [3, [255, 160, 32]], [6, [255, 42, 42]], [12, [192, 32, 176]]];
   function ramp(stops, v) {
     if (v <= stops[0][0]) return stops[0][1];
     for (let i = 1; i < stops.length; i++) if (v <= stops[i][0]) {
@@ -75,15 +75,16 @@
     const L = map.getStyle().layers;
     BEFORE = (L.find(l => /^boundary/.test(l.id)) || L.find(l => l.type === 'symbol') || {}).id;
     const set = (id, p, v) => { if (map.getLayer(id)) try { map.setPaintProperty(id, p, v); } catch (e) {} };
-    set('background', 'background-color', '#141c2c');
-    set('water', 'fill-color', '#0a1220');
-    set('landuse_residential', 'fill-color', '#1b2436');
-    set('landcover_wood', 'fill-color', '#162030');
-    set('landuse_park', 'fill-color', '#162030');
+    // neutrales Grau statt Blau, damit Regenfarben deutlich hervorstechen
+    set('background', 'background-color', '#24272d');
+    set('water', 'fill-color', '#15171b');
+    set('landuse_residential', 'fill-color', '#2b2e35');
+    set('landcover_wood', 'fill-color', '#22252a');
+    set('landuse_park', 'fill-color', '#22252a');
     for (const l of L) {
-      if (/^boundary_country/.test(l.id)) { set(l.id, 'line-color', '#9fb0cc'); set(l.id, 'line-width', ['interpolate', ['linear'], ['zoom'], 3, 0.8, 8, 1.8]); set(l.id, 'line-opacity', 0.85); }
-      if (l.id === 'boundary_state') { set(l.id, 'line-color', '#7a8aa6'); set(l.id, 'line-opacity', 0.6); }
-      if (/^highway_motorway|^highway_major/.test(l.id) && l.type === 'line') set(l.id, 'line-color', '#2a3550');
+      if (/^boundary_country/.test(l.id)) { set(l.id, 'line-color', '#c8ccd4'); set(l.id, 'line-width', ['interpolate', ['linear'], ['zoom'], 3, 0.8, 8, 1.8]); set(l.id, 'line-opacity', 0.85); }
+      if (l.id === 'boundary_state') { set(l.id, 'line-color', '#8a8f99'); set(l.id, 'line-opacity', 0.6); }
+      if (/^highway_motorway|^highway_major/.test(l.id) && l.type === 'line') set(l.id, 'line-color', '#363a42');
       if (l.type === 'symbol' && /^place_|water_name/.test(l.id)) {
         try {
           map.setLayoutProperty(l.id, 'text-field', ['coalesce', ['get', 'name:de'], ['get', 'name:latin'], ['get', 'name']]);
@@ -132,65 +133,114 @@
     note('Lädt …');
     legend();
     try {
-      if (m === 'radar_de') radarDE();
-      else if (m === 'radar_world') await radarWorld();
+      if (m === 'radar') await radar();
       else if (m === 'lightning') lightning();
       else { hour = 0; setupRange(48, null); await loadGrid(); }
     } catch (e) { note('Karte nicht verfügbar: ' + e.message); }
   }
   const note = t => { $('.map-note').textContent = t; };
 
-  // ---------- Radar Deutschland: ein ganzes Bild pro Zeitpunkt (keine Kachelfehler) ----------
-  function radarDE() {
-    const Q = 15 * 6e4, now = Date.now();
-    const last = Math.floor((now - 10 * 6e4) / Q) * Q;
+  // ---------- Radar: weltweit von RainViewer, über Deutschland zusätzlich hochaufgelöst vom DWD ----------
+  // Der DWD-Teil ist eine Ergänzung: Lädt er langsam oder gar nicht, bleibt das Welt-Radar trotzdem sichtbar.
+  const RV_SCHEME = 4; // kräftiges Grün-Gelb-Rot, gut sichtbar auf dunkler Karte
+  function dwdSrc(ts) {
     const [x0, y0] = toM(DWD_BOX.w, DWD_BOX.s), [x1, y1] = toM(DWD_BOX.e, DWD_BOX.n);
     const W = 820, H = Math.round(W * (y1 - y0) / (x1 - x0));
-    const coords = [[DWD_BOX.w, DWD_BOX.n], [DWD_BOX.e, DWD_BOX.n], [DWD_BOX.e, DWD_BOX.s], [DWD_BOX.w, DWD_BOX.s]];
-    frames = [];
-    for (let ts = last - 2 * 36e5; ts <= last + 105 * 6e4; ts += Q) {
-      const url = 'https://maps.dwd.de/geoserver/dwd/wms?service=WMS&version=1.3.0&request=GetMap&layers=dwd:Niederschlagsradar&styles=&format=image/png&transparent=true' +
-        '&crs=EPSG:3857&bbox=' + [x0, y0, x1, y1].map(v => v.toFixed(0)).join(',') + '&width=' + W + '&height=' + H + '&time=' + new Date(ts).toISOString().replace('.000Z', 'Z');
-      frames.push({ ts, fc: ts > last, src: { type: 'image', url, coordinates: coords } });
-    }
-    setupRange(frames.length, frames.findIndex(f => f.ts === last));
-    note('Deutscher Wetterdienst · gemessener Niederschlag der letzten 2 Std. und Vorhersage (Nowcast) für die nächsten 2 Std.');
-    preloadAll();
+    return {
+      type: 'image', coordinates: [[DWD_BOX.w, DWD_BOX.n], [DWD_BOX.e, DWD_BOX.n], [DWD_BOX.e, DWD_BOX.s], [DWD_BOX.w, DWD_BOX.s]],
+      url: 'https://maps.dwd.de/geoserver/dwd/wms?service=WMS&version=1.3.0&request=GetMap&layers=dwd:Niederschlagsradar&styles=&format=image/png&transparent=true' +
+        '&crs=EPSG:3857&bbox=' + [x0, y0, x1, y1].map(v => v.toFixed(0)).join(',') + '&width=' + W + '&height=' + H + '&time=' + new Date(ts).toISOString().replace('.000Z', 'Z'),
+    };
   }
-
-  // ---------- Radar Europa/Welt (RainViewer) ----------
-  async function radarWorld() {
-    const j = await fetch('https://api.rainviewer.com/public/weather-maps.json').then(r => r.json());
-    const past = j.radar.past, fc = j.radar.nowcast || [];
-    frames = past.concat(fc).map((f, i) => ({
-      ts: f.time * 1000, fc: i >= past.length,
-      src: { type: 'raster', tiles: [j.host + f.path + '/256/{z}/{x}/{y}/2/1_1.png'], tileSize: 256, maxzoom: 7 },
+  async function radar() {
+    const Q = 15 * 6e4, now = Date.now();
+    const dwdLast = Math.floor((now - 10 * 6e4) / (5 * 6e4)) * 5 * 6e4; // letzte DWD-Messung (alle 5 Min.)
+    let past = [], host = '';
+    try {
+      const j = await fetch('https://api.rainviewer.com/public/weather-maps.json').then(r => r.json());
+      host = j.host; past = j.radar.past || [];
+    } catch (e) { /* dann nur DWD */ }
+    frames = past.map(p => ({
+      ts: p.time * 1000, fc: false,
+      rv: { type: 'raster', tiles: [host + p.path + '/256/{z}/{x}/{y}/' + RV_SCHEME + '/1_1.png'], tileSize: 256, maxzoom: 7 },
+      dwd: dwdSrc(Math.min(p.time * 1000, dwdLast)), // neuestes Bild: das jüngste verfügbare DWD-Bild
     }));
-    setupRange(frames.length, past.length - 1);
-    note('RainViewer · Radarbilder vieler nationaler Wetterdienste, letzte 2 Std. Gut für Nachbarländer und Urlaubsorte.');
+    if (!frames.length) for (let ts = dwdLast - 2 * 36e5; ts <= dwdLast; ts += Q) frames.push({ ts, fc: false, dwd: dwdSrc(ts) });
+    const lastObs = frames.length ? frames[frames.length - 1].ts : dwdLast;
+    // Vorhersage (Nowcast) für die nächsten 2 Std. – nur Deutschland
+    for (let ts = lastObs + Q; ts <= dwdLast + 120 * 6e4; ts += Q) frames.push({ ts, fc: true, dwd: dwdSrc(ts) });
+    setupRange(frames.length, frames.reduce((b, f, i) => f.fc ? b : i, 0));
+    note('Radar aus ganz Europa und der Welt (RainViewer), über Deutschland in hoher Auflösung vom Deutschen Wetterdienst. Die Vorhersage für die nächsten 2 Std. gibt es nur für Deutschland.');
+    preloadDwd();
   }
 
-  // Bild für einen Zeitpunkt vorbereiten und erst umschalten, wenn es fertig geladen ist
-  function ensure(f) {
-    if (f.ready) return f.ready;
-    f.ready = new Promise(res => {
-      if (f.src.type === 'image') {
-        const img = new Image(); img.crossOrigin = 'anonymous';
-        let done = false;
-        const fin = ok => { if (done) return; done = true; f.failed = !ok; if (ok && mode === 'radar_de') f.layer = addRaster(f.src, 0); res(); };
-        img.onload = () => fin(true); img.onerror = () => fin(false);
-        setTimeout(() => fin(false), 45000);
-        img.src = f.src.url;
-      } else {
-        f.layer = addRaster(f.src, 0);
-        const done = () => { if (map.getSource(f.layer) && map.isSourceLoaded(f.layer)) { map.off('sourcedata', done); res(); } };
-        map.on('sourcedata', done); setTimeout(() => { map.off('sourcedata', done); res(); }, 6000);
-      }
+  // Welt-Radar: Ebene anlegen und warten, bis die sichtbaren Kacheln da sind (max. 6 s)
+  function ensureRv(f) {
+    if (!f.rv) return Promise.resolve();
+    if (f.rvReady) return f.rvReady;
+    f.rvReady = new Promise(res => {
+      f.rvLayer = addRaster(f.rv, 0);
+      const done = () => { if (map.getSource(f.rvLayer) && map.isSourceLoaded(f.rvLayer)) { map.off('sourcedata', done); res(); } };
+      map.on('sourcedata', done); setTimeout(() => { map.off('sourcedata', done); res(); }, 6000);
     });
-    return f.ready;
+    return f.rvReady;
   }
-  async function preloadAll() {
-    for (let k = 0; k < frames.length && mode === 'radar_de'; k++) await ensure(frames[(idx + k) % frames.length]);
+  // DWD-Farben (laut DWD-Legende) auf die einheitliche Farbskala der App umrechnen;
+  // graue "keine Daten"-Fläche und violetter Rand des Messgebiets werden durchsichtig.
+  const DWD_MAP = [
+    ['33ffff', [140, 230, 150]], ['1acc9a', [95, 210, 115]], ['019934', [47, 184, 74]], ['4db31b', [30, 150, 50]], ['99cc01', [200, 220, 50]],
+    ['cce601', [240, 224, 64]], ['ffff01', [255, 200, 40]], ['ffc401', [255, 160, 32]], ['ff8901', [255, 110, 30]], ['ff4501', [255, 42, 42]],
+    ['fe0000', [220, 20, 60]], ['e5004c', [200, 20, 140]], ['cc0098', [192, 32, 176]], ['6600cb', [150, 40, 220]], ['0000fe', [255, 255, 255]],
+  ].map(([h, c]) => [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), c]);
+  function recolorDwd(img) {
+    const cv = document.createElement('canvas'); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+    const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0);
+    const id = ctx.getImageData(0, 0, cv.width, cv.height), d = id.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0) continue;
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      let hit = null;
+      if (d[i + 3] > 150) for (const m of DWD_MAP) if (Math.abs(m[0] - r) + Math.abs(m[1] - g) + Math.abs(m[2] - b) < 18) { hit = m[3]; break; }
+      if (hit) { d[i] = hit[0]; d[i + 1] = hit[1]; d[i + 2] = hit[2]; d[i + 3] = 255; } else d[i + 3] = 0;
+    }
+    ctx.putImageData(id, 0, 0);
+    return cv.toDataURL('image/png');
+  }
+
+  // DWD-Bild im Hintergrund laden; sobald es da ist, wird es eingeblendet (falls der Zeitpunkt gerade angezeigt wird)
+  function ensureDwd(f) {
+    if (!f.dwd) return Promise.resolve();
+    if (f.dwdReady) return f.dwdReady;
+    f.dwdReady = new Promise(res => {
+      const img = new Image(); img.crossOrigin = 'anonymous';
+      let done = false;
+      const fin = ok => {
+        if (done) return; done = true; f.dwdFailed = !ok;
+        if (ok && mode === 'radar' && frames.includes(f)) {
+          let url = f.dwd.url;
+          try { url = recolorDwd(img); } catch (e) { /* Umfärben nicht möglich: Originalbild */ }
+          f.dwdLayer = addRaster({ type: 'image', url, coordinates: f.dwd.coordinates }, 0); applyOpacity(); if (frames[idx] === f) label(f);
+        }
+        res();
+      };
+      img.onload = () => fin(true); img.onerror = () => fin(false);
+      setTimeout(() => fin(false), 45000);
+      img.src = f.dwd.url;
+    });
+    return f.dwdReady;
+  }
+  async function preloadDwd() {
+    // erst "jetzt", dann die Vorhersage, dann rückwärts in die Vergangenheit
+    const nowI = frames.reduce((b, f, i) => f.fc ? b : i, 0);
+    const order = [nowI, ...frames.map((_, i) => i).filter(i => i > nowI), ...frames.map((_, i) => i).filter(i => i < nowI).reverse()];
+    for (const i of order) { if (mode !== 'radar') return; await ensureDwd(frames[i]); }
+  }
+  function applyOpacity() {
+    frames.forEach((g, j) => {
+      const on = j === idx;
+      if (g.rvLayer && map.getLayer(g.rvLayer)) map.setPaintProperty(g.rvLayer, 'raster-opacity', on ? 0.9 : 0);
+      if (g.dwdLayer && map.getLayer(g.dwdLayer)) map.setPaintProperty(g.dwdLayer, 'raster-opacity', on ? 0.95 : 0);
+    });
   }
 
   function setupRange(n, start) {
@@ -211,21 +261,19 @@
     $('input[type=range]').value = i;
     if (!frames.length) { hour = i; paintGrid(); return; }
     const f = frames[i], my = ++showSeq;
-    label(f);
-    if (!f.layer && !f.failed) $('.tlabel small').textContent = 'lädt …';
-    await ensure(f);
+    label(f, !f.rvLayer && f.rv ? 'lädt …' : null);
+    await ensureRv(f);
     if (my !== showSeq) return;
-    label(f);
-    if (f.failed) {
-      $('.tlabel small').textContent = 'nicht verfügbar';
-      if (mode === 'radar_de') note('Der DWD-Server antwortet gerade nicht oder sehr langsam. Tipp: „Radar Europa“ zeigt Deutschland ebenfalls (mit DWD-Daten).');
-    }
-    frames.forEach((g, j) => { if (g.layer && map.getLayer(g.layer)) map.setPaintProperty(g.layer, 'raster-opacity', j === i ? 0.85 : 0); });
     idx = i;
-    if (timer) ensure(frames[(i + 1) % frames.length]);
+    applyOpacity();
+    label(f);
+    ensureDwd(f);
+    if (timer) { const nx = frames[(i + 1) % frames.length]; ensureRv(nx); ensureDwd(nx); }
   }
-  function label(f) {
-    $('.tlabel').innerHTML = timeStr(f.ts) + '<small class="' + (f.fc ? 'fc' : '') + '">' + (f.fc ? 'Vorhersage' : rel(f.ts)) + '</small>';
+  function label(f, override) {
+    let sub = f.fc ? 'Vorhersage DE' : rel(f.ts);
+    if (f.fc && f.dwd && !f.dwdLayer) sub = f.dwdFailed ? 'DWD gerade nicht erreichbar' : 'Vorhersage lädt …';
+    $('.tlabel').innerHTML = timeStr(f.ts) + '<small class="' + (f.fc ? 'fc' : '') + '">' + (override || sub) + '</small>';
   }
   function rel(ts) { const m = Math.round((Date.now() - ts) / 6e4); return m <= 15 ? 'aktuell' : 'vor ' + (m >= 60 ? Math.floor(m / 60) + ' Std. ' + (m % 60 ? m % 60 + ' Min.' : '') : m + ' Min.'); }
   function timeStr(ts) {
@@ -328,7 +376,7 @@
         if (t != null) { c = ramp(TSTOPS, t); a = 165; txt = Math.round(t) + '°'; }
       } else {
         const v = d.P[i], sh = d.S[i];
-        if (v != null && v >= 0.05 && sh > 0) { c = ramp(PSTOPS, Math.max(0.1, v)); a = Math.round(25 + 200 * Math.min(1, sh) * Math.min(1, 0.15 + v / 1.5)); if (v >= 0.3) txt = Math.round(sh * 100) + '%'; }
+        if (v != null && v >= 0.05 && sh > 0) { c = ramp(PSTOPS, Math.max(0.1, v)); a = Math.round(60 + 195 * Math.min(1, sh) * Math.min(1, 0.45 + v / 1.5)); if (v >= 0.3) txt = Math.round(sh * 100) + '%'; }
       }
       if (c) { img.data.set([c[0], c[1], c[2], a], k * 4); }
       const row = Math.floor(k / g.cols), col = k % g.cols;
@@ -360,9 +408,8 @@
     if (mode === 'temp') lg.innerHTML = bar('−10°', [-10, -4, 0, 4, 8, 12, 16, 20, 25, 30].map(t => rgb(ramp(TSTOPS, t))), '30°');
     else if (mode === 'rain_fc') lg.innerHTML = bar('leicht', PSTOPS.map(s => rgb(s[1])), 'stark');
     else if (mode === 'lightning') lg.innerHTML = bar('einzelne', ['#ffe066', '#ff9f1c', '#e63946', '#9d0208'], 'viele Blitze');
-    else if (mode === 'radar_de') lg.innerHTML = bar('leicht', ['#b4f0a0', '#3cb43c', '#1e8c1e', '#f0f03c', '#ffa500', '#ff0000', '#b40096'], 'stark');
-    else lg.innerHTML = bar('leicht', ['#9be7ff', '#2f9bff', '#1c4fd8', '#f9d71c', '#ff7b00', '#e60000', '#b0008a'], 'stark');
+    else lg.innerHTML = bar('leicht', ['#8ce696', '#2fb84a', '#1e9632', '#f0e040', '#ffa020', '#ff2a2a', '#c020b0'], 'stark');
   }
 
-  window.WKMap = { init, invalidate, setPlaces, get map() { return map; } };
+  window.WKMap = { init, invalidate, setPlaces, get map() { return map; }, get state() { return { idx, frames: frames.map(f => ({ t: new Date(f.ts).toISOString().slice(11, 16), fc: f.fc, rv: f.rvLayer, dwd: f.dwdLayer, dwdF: f.dwdFailed, hasDwd: !!f.dwd })) }; } };
 })();
