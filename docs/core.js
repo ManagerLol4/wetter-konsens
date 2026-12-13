@@ -37,7 +37,8 @@
     thunderShare: 30,        // % der Quellen mit Gewitter
     snow: true,
     dwd: true,
-    dwdMin: 'minor',         // minor | moderate | severe | extreme
+    dwdMin: 'minor',
+    nina: true,              // Warnungen des Bevölkerungsschutzes (MoWaS, KATWARN, BIWAPP, Hochwasser, Polizei)         // minor | moderate | severe | extreme
     lookaheadDays: 2,        // für Ereignis-Hinweise
   };
 
@@ -175,16 +176,35 @@
     }));
   }
 
+  // NINA (Bundesamt für Bevölkerungsschutz): Datei wird alle 10 Min. von einem GitHub-Ablauf erzeugt
+  function inRing(x, y, ring) {
+    let c = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i], [xj, yj] = ring[j];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+    }
+    return c;
+  }
+  const inPoly = (x, y, poly) => inRing(x, y, poly[0]) && !poly.slice(1).some(h => inRing(x, y, h));
+  async function fetchNina(loc) {
+    const j = await getJSON('data/nina.json?t=' + Math.floor(Date.now() / 3e5));
+    const hit = (j.warnings || []).filter(w => w.polygons.some(p => inPoly(+loc.lon, +loc.lat, p)));
+    return { updated: j.updated, list: hit.map(w => ({ ...w, polygons: undefined })) };
+  }
+
   async function fetchAll(loc, settings) {
     settings = Object.assign({}, DEFAULT_SETTINGS, settings || {});
     const off = settings.disabled || [];
     const om = OM_MODELS.map(m => m.id).filter(id => !off.includes(id));
     const status = {};
-    const [omR, yrR, alR] = await Promise.allSettled([
+    const [omR, yrR, alR, niR] = await Promise.allSettled([
       fetchOpenMeteo(loc, om),
       off.includes('yr') ? Promise.resolve(null) : fetchYr(loc),
       settings.dwd ? fetchAlerts(loc) : Promise.resolve([]),
+      settings.nina ? fetchNina(loc) : Promise.resolve({ list: [] }),
     ]);
+    const nina = niR.status === 'fulfilled' ? niR.value.list : [];
+    if (niR.status === 'fulfilled') status.nina = 'ok'; else status.nina = 'Fehler: ' + niR.reason.message;
     const series = {};
     let offset = new Date().getTimezoneOffset() * -60, tz = null;
     if (omR.status === 'fulfilled') {
@@ -201,7 +221,7 @@
     }
     const alerts = alR.status === 'fulfilled' ? alR.value : [];
     if (alR.status !== 'fulfilled') status.dwd = 'Fehler: ' + alR.reason.message;
-    return { fetched: Date.now(), offset, tz, series, alerts, status };
+    return { fetched: Date.now(), offset, tz, series, alerts, nina, status };
   }
 
   // ---------- Konsens ----------
@@ -357,6 +377,16 @@
         key: loc.id + '|dwd|' + a.id, level: SEV[a.severity] >= 3 ? 'severe' : 'warn', source: 'DWD',
         title: '⚠️ ' + (a.headline || a.event) + ' – ' + where,
         body: (time ? 'Ab ' + time + '. ' : '') + (a.description || ''),
+      });
+    }
+
+    if (settings.nina) for (const w of data.nina || []) {
+      if (w.expires && Date.parse(w.expires) < Date.now()) continue;
+      const sv = w.severity;
+      ev.push({
+        key: loc.id + '|nina|' + w.id, level: sv === 'extreme' || sv === 'severe' ? 'severe' : sv === 'unknown' ? 'info' : 'warn', source: 'NINA',
+        title: '📢 ' + w.headline + ' – ' + where,
+        body: (w.provider ? w.provider + ': ' : '') + (w.description || w.event || '') + (w.instruction ? '\n' + w.instruction : ''),
       });
     }
 

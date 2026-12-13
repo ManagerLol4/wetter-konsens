@@ -98,14 +98,14 @@
   }
 
   // ---------- Karte ----------
-  function loadLeaflet() {
-    if (window.L) return Promise.resolve();
+  function loadMapLib() {
+    if (window.maplibregl) return Promise.resolve();
     return new Promise((res, rej) => {
       const css = document.createElement('link');
-      css.rel = 'stylesheet'; css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; css.crossOrigin = '';
+      css.rel = 'stylesheet'; css.href = 'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css';
       document.head.appendChild(css);
       const s = document.createElement('script');
-      s.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'; s.crossOrigin = '';
+      s.src = 'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js';
       s.onload = () => {
         const m = document.createElement('script'); m.src = 'map.js'; m.onload = res; m.onerror = rej; document.head.appendChild(m);
       };
@@ -118,8 +118,8 @@
     const center = loc ? [loc.lat, loc.lon] : [51.2, 10.4];
     if (mapReady) { WKMap.invalidate(); return; }
     try {
-      await loadLeaflet();
-      WKMap.init($('#mapWrap'), center);
+      await loadMapLib();
+      WKMap.init($('#mapWrap'), center, S.locs.map(l => ({ name: locName(l), lat: l.lat, lon: l.lon })));
       mapReady = true;
     } catch (e) { $('#mapWrap').innerHTML = '<div class="empty"><div class="big">🗺️</div>Karten konnten nicht geladen werden (offline?).</div>'; }
   }
@@ -254,14 +254,15 @@
     }).join('');
     const ok = Object.values(st).filter(v => v === 'ok').length;
     return '<details class="card srcs"><summary style="cursor:pointer"><b>' + ok + ' Quellen</b> <span class="muted">liefern Daten für diesen Ort</span></summary><div style="margin-top:10px">' + rows +
-      '<div class="r"><span>Amtliche Warnungen <span class="muted">· DWD</span></span><span class="' + (st.dwd ? 'na' : 'ok') + '">' + (st.dwd ? esc(st.dwd) : '✓') + '</span></div></div>' +
+      '<div class="r"><span>Amtliche Warnungen <span class="muted">· DWD</span></span><span class="' + (st.dwd ? 'na' : 'ok') + '">' + (st.dwd ? esc(st.dwd) : '✓') + '</span></div>' +
+      '<div class="r"><span>NINA <span class="muted">· Bevölkerungsschutz</span></span><span class="' + (st.nina === 'ok' ? 'ok' : 'na') + '">' + (st.nina === 'ok' ? '✓' : esc(st.nina || '–')) + '</span></div></div>' +
       '<p class="muted">Regionale Modelle (HARMONIE, ICON-CH2, MET Nordic …) rechnen nur für ihr Gebiet und wenige Tage voraus. Lange Vorhersagen beruhen daher auf weniger Quellen.</p></details>';
   }
 
   // ---------- Warnungen ----------
   function renderAlerts() {
     const order = { severe: 0, warn: 1, info: 2 };
-    let h = '<div class="ph"><h1>Warnungen</h1><p>Amtliche DWD-Warnungen und Hinweise aus dem Modell-Durchschnitt für alle Orte</p></div><div class="wrap">';
+    let h = '<div class="ph"><h1>Warnungen</h1><p>DWD-Wetterwarnungen, NINA-Meldungen des Bevölkerungsschutzes und Hinweise aus dem Modell-Durchschnitt für alle deine Orte</p></div><div class="wrap">';
     let any = false;
     for (const l of S.locs) {
       const evs = curEvents(l).sort((a, b) => order[a.level] - order[b.level]);
@@ -305,6 +306,7 @@
     S.locs.push(loc); S.active = loc.id;
     await WK.save('locations', S.locs); await WK.save('active', S.active);
     $('#search').value = ''; $('#results').innerHTML = '';
+    if (mapReady) WKMap.setPlaces(S.locs.map(x => ({ name: locName(x), lat: x.lat, lon: x.lon })), [loc.lat, loc.lon]);
     go('weather'); refresh(loc).then(notifyCheck);
   }
 
@@ -320,6 +322,7 @@
     h += '<div class="row"><label>Push-Nachrichten<span class="sub">' + permTxt + '</span></label>' + (perm === 'granted' ? '<button class="btn sec" id="btnTest">Test</button>' : perm === 'default' ? '<button class="btn" id="btnPerm">Erlauben</button>' : '') + '</div>';
     h += sw('notify', st.notify, 'Hinweise senden', 'beim Öffnen und – als installierte App – regelmäßig im Hintergrund');
     h += sw('dwd', st.dwd, 'Amtliche DWD-Warnungen', 'für Orte in Deutschland');
+    h += sw('nina', st.nina, 'NINA-Warnungen', 'Bevölkerungsschutz: MoWaS, KATWARN, BIWAPP, Hochwasser, Polizei');
     h += '<div class="row"><label for="s_dwdMin">DWD ab Stufe</label><select id="s_dwdMin" data-set="dwdMin">' + [['minor', 'Gelb (Wetterwarnung)'], ['moderate', 'Orange (markant)'], ['severe', 'Rot (Unwetter)'], ['extreme', 'Violett (extrem)']].map(o => '<option value="' + o[0] + '"' + (st.dwdMin === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div>';
     h += sw('rainSoon', st.rainSoon, 'Regen in Kürze', 'wenn die Modelle in 1–3 Std. Regen erwarten');
     h += sw('snow', st.snow, 'Schnee') + '</div>';
@@ -381,7 +384,7 @@
       if (pick) {
         S.active = pick.dataset.pick; S.openDay = null; WK.save('active', S.active);
         const l = S.locs.find(x => x.id === S.active);
-        if (mapReady) WKMap.setCenter([l.lat, l.lon]);
+        if (mapReady) WKMap.setPlaces(S.locs.map(x => ({ name: locName(x), lat: x.lat, lon: x.lon })), [l.lat, l.lon]);
         go('weather'); if (stale(l)) refresh(l);
         return;
       }
@@ -404,7 +407,7 @@
       else if (e.target.type === 'number') S.settings[k] = parseFloat(e.target.value);
       else S.settings[k] = e.target.value;
       await WK.save('settings', S.settings);
-      if (k.startsWith('src_') || k === 'dwd') refreshAll(true);
+      if (k.startsWith('src_') || k === 'dwd' || k === 'nina') refreshAll(true);
     };
     $('#view-settings').onclick = async e => {
       if (e.target.id === 'btnPerm') {
