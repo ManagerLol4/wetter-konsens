@@ -11,6 +11,17 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v25 – 15.12.2026 – ManagerLol4 (mit Claude)
+- **Einstellungen aufgeräumt, Grundversion = einfache Wetter-App** (z. B. für Eltern): ohne Zusatzschalter nur Wetter, Stunden, 14 Tage,
+  einfache Karte (Regenradar, Temperatur, Blitze), Warnungen und Benachrichtigungen. Keine Sterne, Quellenlisten, Schwellen usw.
+- Ganz oben **„Erweiterter Modus“**: schaltet wie bisher alles ein (wer ihn an hatte, behält alles).
+- Ist er aus, lassen sich **einzelne Zusatzfunktionen** dazunehmen:
+  **Bereich Umwelt**, **Modellvergleich** (Lieblingsmodelle, alle Modelle als Linien, Quellen je Stunde, Quellenliste),
+  **Karten-Extras** (Wind, Satellit, Warngebiete, Messstationen, Pegel, Talsperren, Überflutung, Vierfach),
+  **Feineinstellungen** (Schwellen, Wetterquellen, Regenradar-Prognose, Kachelmannwetter-Links).
+- Technik: `docs/app.js` (`FEATS`, `has(f)` = `extended || feat[f]`, `tuneHtml`, Umschalten zeichnet Einstellungen neu),
+  `docs/core.js` (`DEFAULT_SETTINGS.feat = {}`). Neue Zusatzfunktion = Eintrag in `FEATS` und Abfrage mit `has('id')`.
+
 ## v24 – 15.12.2026 – ManagerLol4 (mit Claude)
 - **Karte: neue Ebene „Überflutung“** (nur mit „Erweiterte Anzeige“). Zeigt die amtlichen Hochwassergefahrenkarten:
   rot das Gebiet bei extremem Hochwasser (bundesweit), in NRW zusätzlich blau die Wassertiefe beim 100-jährlichen

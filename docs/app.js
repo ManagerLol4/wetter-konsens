@@ -25,6 +25,14 @@
   // Titel ohne Emoji-Präfix (das bleibt nur in den Push-Nachrichten) und ohne Ortsangabe
   const evTitle = e => e.title.replace(/ – [^–]+$/, '').replace(/^[\p{Extended_Pictographic}\uFE0F\u200D]+\s*/u, '');
   const locName = l => l.gps ? (l.place || 'Mein Standort') : l.name;
+  // Zusatzfunktionen: Grundversion = einfache Wetter-App; Erweiterter Modus = alles; sonst einzeln zuschaltbar
+  const FEATS = [
+    ['env', 'Bereich Umwelt', 'Eigener Reiter mit Pegeln, Abflussvorhersage, Talsperren, Luftqualität, Pollen und Wahrscheinlichkeiten'],
+    ['models', 'Modellvergleich', 'Lieblingsmodelle, alle Modelle als Linien, Werte jeder Quelle pro Stunde und Liste der Quellen'],
+    ['mapx', 'Karten-Extras', 'Wind, Satellit, Warngebiete, Messstationen, Pegel, Talsperren, Überflutungsflächen und Vierfach-Ansicht'],
+    ['tune', 'Feineinstellungen', 'Warnschwellen, Wetterquellen einzeln abschalten, Regenradar-Prognose und Kachelmannwetter-Links'],
+  ];
+  const has = f => !!(S.settings.extended || (S.settings.feat || {})[f]);
 
   // ---------- Start ----------
   async function init() {
@@ -96,7 +104,7 @@
 
   // ---------- Navigation ----------
   function go(v) {
-    if (v === 'env' && !S.settings.extended) v = 'weather';
+    if (v === 'env' && !has('env')) v = 'weather';
     S.view = v;
     document.querySelectorAll('.view').forEach(x => x.classList.toggle('on', x.id === 'view-' + v));
     document.querySelectorAll('nav.bottom button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
@@ -135,7 +143,7 @@
     if (mapReady) { WKMap.invalidate(); return; }
     try {
       await loadMapLib();
-      WKMap.setOptions({ euOnly: !!S.settings.mapEuOnly, extended: !!S.settings.extended, onQuad: openQuad });
+      WKMap.setOptions({ euOnly: !!S.settings.mapEuOnly, extended: has('mapx'), onQuad: openQuad });
       WKMap.init($('#mapWrap'), center, S.locs.map(l => ({ name: locName(l), lat: l.lat, lon: l.lon })), !!loc);
       mapReady = true;
     } catch (e) { $('#mapWrap').innerHTML = '<div class="empty" style="color:#c9d1d8"><b style="color:#fff">Karten nicht geladen</b>Die Kartenbibliothek ist nicht erreichbar. Prüfe die Internetverbindung und öffne die Karten erneut.</div>'; }
@@ -171,8 +179,8 @@
     }
     const cons = WK.consensus(data);
     const evs = WK.events({ ...loc, name: locName(loc) }, data, cons, S.settings);
-    v.innerHTML = '<div class="wx">' + heroHtml(loc, data, cons) + '<div class="wrap">' + warnStrip(evs) + hoursHtml(cons) + extra('dryHtml', cons) + todayHtml(cons) + obsHtml(loc, cons) + extra('sunHtml', cons, { ...loc, name: locName(loc) }) + daysHtml(cons) + extra('favHtml', cons, WK.SOURCES, S.settings.favorites || []) +
-      (S.settings.extended ? extra('spaghettiHtml', cons, WK.SOURCES, S.settings.favorites || []) : '') + sourcesHtml(data) +
+    v.innerHTML = '<div class="wx">' + heroHtml(loc, data, cons) + '<div class="wrap">' + warnStrip(evs) + hoursHtml(cons) + extra('dryHtml', cons) + todayHtml(cons) + obsHtml(loc, cons) + extra('sunHtml', cons, { ...loc, name: locName(loc) }) + daysHtml(cons) +
+      (has('models') ? extra('favHtml', cons, WK.SOURCES, S.settings.favorites || []) + extra('spaghettiHtml', cons, WK.SOURCES, S.settings.favorites || []) + sourcesHtml(data) : '') +
       '</div></div><div class="foot">Daten von <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0), <a href="https://api.met.no" target="_blank" rel="noopener">MET Norway</a> und dem DWD über <a href="https://brightsky.dev" target="_blank" rel="noopener">Bright Sky</a></div>';
   }
 
@@ -307,7 +315,7 @@
     if (i > 0) h += '<p class="hsum">Regen von jetzt bis ' + hh(p.ts, off) + ' Uhr zusammen: <b>' + (sum >= 0.05 ? '⌀ ' + fmt(sum, 1) + ' mm' : 'trocken') + '</b></p>';
     // alle Quellen dieser Stunde (Lieblingsmodelle oben, Abweichung vom Durchschnitt je Wert)
     const src = favFirst((p.src || []).slice().sort((a, b) => (b.p || 0) - (a.p || 0) || b.t - a.t));
-    if (src.length) {
+    if (src.length && has('models')) {
       const pm0 = p.P ? p.P.mean : null;
       h += '<details class="hsrc"><summary>Alle ' + src.length + ' Quellen für diese Stunde</summary><div class="detail"><table><tr><th>Modell</th><th></th><th class="n">Temp.</th><th class="n fv-col">Abw.</th><th class="n">mm</th><th class="n fv-col">Abw.</th><th class="n">Wind</th><th class="n">Böen</th></tr>' +
         src.map(r => srcRow(r.id, r.k ? WK.iconFor(r.k, p.night) : '') + devCell(fmt(r.t, 1) + '°', devSpan(r.t, p.T.mean, '°', 0.5)) + devCell(fmt(r.p, 1), devSpan(r.p, pm0, '', 0.1)) +
@@ -364,7 +372,7 @@
       (d.S && d.S.mean >= 0.5 ? ', Schnee im Mittel ' + fmt(d.S.mean, 1) + ' cm' : '') + '</div>' +
       '<table><tr><th>Modell</th><th></th><th class="n">Min</th><th class="n fv-col">Abw.</th><th class="n">Max</th><th class="n fv-col">Abw.</th><th class="n">mm</th><th class="n fv-col">Abw.</th><th class="n">Böen</th></tr>' + rows +
       '<tr class="sum"><td>Durchschnitt</td><td>' + WK.iconFor(d.k) + '</td><td class="n">' + fmt(d.Tn.mean, 1) + '°</td><td class="fv-col"></td><td class="n">' + fmt(d.Tx.mean, 1) + '°</td><td class="fv-col"></td><td class="n">' + fmt(pm0, 1) + '</td><td class="fv-col"></td><td class="n">' + fmt(d.G && d.G.mean) + '</td></tr></table>' +
-      '<p class="fv-note">Abweichung vom Durchschnitt: <span class="fv-up">darüber</span>, <span class="fv-dn">darunter</span>. Stern antippen, um ein Modell als Favorit zu merken.</p></div>';
+      '<p class="fv-note">Abweichung vom Durchschnitt: <span class="fv-up">darüber</span>, <span class="fv-dn">darunter</span>.' + (has('models') ? ' Stern antippen, um ein Modell als Favorit zu merken.' : '') + '</p></div>';
   }
 
   // ---------- Lieblingsmodelle und Abweichung vom Durchschnitt ----------
@@ -375,7 +383,7 @@
   const favs = () => S.settings.favorites || [];
   const favFirst = arr => { const f = favs(); return arr.filter(r => f.includes(r.id)).concat(arr.filter(r => !f.includes(r.id))); };
   const favLabel = (id, on) => srcLabel(id) + ' als Favorit ' + (on ? 'entfernen' : 'merken');
-  const favBtn = id => { const on = favs().includes(id); return '<button type="button" class="fv-star" data-fav="' + esc(id) + '" aria-pressed="' + on + '" aria-label="' + esc(favLabel(id, on)) + '">' + STAR + '</button>'; };
+  const favBtn = id => { if (!has('models')) return ''; const on = favs().includes(id); return '<button type="button" class="fv-star" data-fav="' + esc(id) + '" aria-pressed="' + on + '" aria-label="' + esc(favLabel(id, on)) + '">' + STAR + '</button>'; };
   // Zeilenanfang: Stern, Name, Herausgeber, Symbol; Favoriten leicht hinterlegt
   const srcRow = (id, icon) => { const n = srcOf(id); return '<tr' + (favs().includes(id) ? ' class="fv-fav"' : '') + '><td><div class="fv-mc">' + favBtn(id) + '<div>' + esc(n.name) + '<span class="org">' + esc(n.org) + '</span></div></div></td><td>' + icon + '</td>'; };
   // Abweichung mit Vorzeichen (echtes Minus), Farbe: darüber warn, darunter rain, fast gleich muted
@@ -420,8 +428,8 @@
   // ---------- Erweiterter Modus: Bereich Umwelt (water.js, atmo.js werden erst bei Bedarf geladen) ----------
   function extendedNav() {
     const b = document.querySelector('nav.bottom [data-view="env"]');
-    if (b) b.hidden = !S.settings.extended;
-    if (!S.settings.extended && S.view === 'env') go('weather');
+    if (b) b.hidden = !has('env');
+    if (!has('env') && S.view === 'env') go('weather');
   }
   let envLib = null;
   function loadEnvLib() {
@@ -513,7 +521,11 @@
     const permTxt = { granted: 'erlaubt', denied: 'blockiert, in den Android-Einstellungen der App freigeben', default: 'noch nicht erlaubt', unsupported: 'nicht unterstützt' }[perm];
     const sw = (name, val, label, sub) => '<div class="row"><label for="s_' + name + '">' + label + (sub ? '<span class="sub">' + sub + '</span>' : '') + '</label><label class="switch"><input type="checkbox" id="s_' + name + '" data-set="' + name + '"' + (val ? ' checked' : '') + '><span></span></label></div>';
     const nu = (name, label, unit) => '<div class="row"><label for="s_' + name + '">' + label + '</label><span><input type="number" id="s_' + name + '" data-set="' + name + '" value="' + st[name] + '"> ' + unit + '</span></div>';
-    let h = '<div class="ph"><h1>Einstellungen</h1><p>Benachrichtigungen, Schwellen und Wetterquellen</p></div><div class="wrap">';
+    let h = '<div class="ph"><h1>Einstellungen</h1><p>Ansicht und Benachrichtigungen</p></div><div class="wrap">';
+    // Ansicht: Grundversion bleibt eine einfache Wetter-App, alles Weitere ist zuschaltbar
+    h += '<h2 class="grp">Ansicht</h2><div class="set">' + sw('extended', st.extended, 'Erweiterter Modus', 'Schaltet alle Zusatzfunktionen auf einmal ein. Aus: einfache Wetter-App, einzelne Zusatzfunktionen kannst du unten dazunehmen.') + '</div>';
+    if (st.extended) h += '<p class="grp-note">Alle Zusatzfunktionen sind eingeschaltet: ' + FEATS.map(f => f[1]).join(', ') + '.</p>';
+    else h += '<h2 class="grp">Zusatzfunktionen</h2><div class="set">' + FEATS.map(f => sw('feat_' + f[0], (st.feat || {})[f[0]], f[1], f[2])).join('') + '</div>';
     h += '<h2 class="grp">Benachrichtigungen</h2><div class="set">';
     h += '<div class="row"><label>Push-Nachrichten<span class="sub">' + permTxt + '</span></label>' + (perm === 'granted' ? '<button class="btn sec" id="btnTest">Test</button>' : perm === 'default' ? '<button class="btn" id="btnPerm">Erlauben</button>' : '') + '</div>';
     h += sw('notify', st.notify, 'Hinweise senden', 'beim Öffnen und – als installierte App – regelmäßig im Hintergrund');
@@ -522,13 +534,19 @@
     h += '<div class="row"><label for="s_dwdMin">DWD ab Stufe</label><select id="s_dwdMin" data-set="dwdMin">' + [['minor', 'Gelb (Wetterwarnung)'], ['moderate', 'Orange (markant)'], ['severe', 'Rot (Unwetter)'], ['extreme', 'Violett (extrem)']].map(o => '<option value="' + o[0] + '"' + (st.dwdMin === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div>';
     h += sw('rainSoon', st.rainSoon, 'Regen in Kürze', 'wenn die Modelle in 1–3 Std. Regen erwarten');
     h += sw('snow', st.snow, 'Schnee') + '</div>';
-    h += '<h2 class="grp">Schwellen</h2><div class="set">';
+    if (has('tune')) h += tuneHtml(st, sw, nu);
+    h += '<p class="muted" id="bgInfo" style="margin:14px 4px"></p></div>';
+    $('#view-settings').innerHTML = h;
+    bgStatus();
+  }
+  // Feineinstellungen (Zusatzfunktion „tune“): Schwellen, Karte, Wetterquellen, Kachelmannwetter
+  function tuneHtml(st, sw, nu) {
+    let h = '<h2 class="grp">Schwellen</h2><div class="set">';
     h += nu('frost', 'Frost ab Tiefstwert ≤', '°C') + nu('heat', 'Hitze ab Höchstwert ≥', '°C') + nu('gust', 'Sturmböen ab', 'km/h') + nu('rainDay', 'Starkregen ab', 'mm/Tag') + nu('thunderShare', 'Gewitter, wenn ≥', '% Modelle') + nu('lookaheadDays', 'Vorausschau', 'Tage') + '</div>';
-    h += '<h2 class="grp">Anzeige</h2><div class="set">' + sw('extended', st.extended, 'Erweiterte Anzeige', 'Bereich Umwelt mit Pegeln, Abflussvorhersage, Talsperren, Luft, Pollen und Wahrscheinlichkeiten. Auf der Wetterseite alle Modelle als Linien. Auf der Karte Vierfach-Ansicht, Wind, Satellit, Warngebiete, Pegel und Talsperren.') + '</div>';
     h += '<h2 class="grp">Karte</h2><div class="set">';
     h += sw('mapEuOnly', st.mapEuOnly, 'Prognose nur aus ICON-EU', 'Regenradar ab ca. +2 Std.: einheitliche, kräftige Flächen. Aus = Abstufung und Blässe nach Einigkeit der 6 Modelle') + '</div>';
     h += '<h2 class="grp">Wetterquellen (' + WK.SOURCES.length + ')</h2>';
-    h += '<p class="grp-note">Gilt für die Wetter-Ansicht deiner Orte. Die Karte nutzt immer dieselben 6 Modelle. Mit dem Stern merkst du dir Lieblingsmodelle, die Wetterseite vergleicht sie dann mit dem Durchschnitt.</p><div class="set" style="margin-top:8px">';
+    h += '<p class="grp-note">Gilt für die Wetter-Ansicht deiner Orte. Die Karte nutzt immer dieselben 6 Modelle.' + (has('models') ? ' Mit dem Stern merkst du dir Lieblingsmodelle, die Wetterseite vergleicht sie dann mit dem Durchschnitt.' : '') + '</p><div class="set" style="margin-top:8px">';
     h += WK.SOURCES.map(s => sw('src_' + s.id, !(st.disabled || []).includes(s.id), esc(s.name), esc(s.org)).replace('<label class="switch">', favBtn(s.id) + '<label class="switch">')).join('') + '</div>';
     // Kachelmannwetter: nur Links (öffnen die Seiten im Browser), keine Daten in der App
     const link = (url, label, sub) => '<a class="row" href="' + url + '" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><label style="cursor:pointer">' + label + '<span class="sub">' + sub + '</span></label><span class="muted" aria-hidden="true">↗</span></a>';
@@ -538,9 +556,7 @@
     h += link('https://kachelmannwetter.com/de/vorhersage', 'Vorhersage', 'Wettervorhersagen');
     h += link('https://kachelmannwetter.com/de/blitze', 'Blitze', 'Blitzortung Deutschland');
     h += link('https://www.youtube.com/channel/UCb3xrYfO7IQcHnkjNHJH0IQ', 'YouTube: Kachelmannwetter', 'Offizieller Kanal: tägliche Wetterberichte, Livestreams bei Unwetter') + '</div>';
-    h += '<p class="muted" id="bgInfo" style="margin:14px 4px"></p></div>';
-    $('#view-settings').innerHTML = h;
-    bgStatus();
+    return h;
   }
   async function bgStatus() {
     const el = $('#bgInfo'); if (!el) return;
@@ -637,13 +653,21 @@
         const id = k.slice(4), dis = new Set(S.settings.disabled || []);
         e.target.checked ? dis.delete(id) : dis.add(id);
         S.settings.disabled = [...dis]; S.data = {};
-      } else if (e.target.type === 'checkbox') S.settings[k] = e.target.checked;
+      } else if (k.startsWith('feat_')) S.settings.feat = { ...(S.settings.feat || {}), [k.slice(5)]: e.target.checked };
+      else if (e.target.type === 'checkbox') S.settings[k] = e.target.checked;
       else if (e.target.type === 'number') S.settings[k] = parseFloat(e.target.value);
       else S.settings[k] = e.target.value;
       await WK.save('settings', S.settings);
       if (k.startsWith('src_') || k === 'dwd' || k === 'nina') refreshAll(true);
       if (k === 'mapEuOnly' && window.WKMap) WKMap.setOptions({ euOnly: S.settings.mapEuOnly });
-      if (k === 'extended') { extendedNav(); if (S.settings.extended) loadEnvLib().catch(() => {}); else closeQuadView(); if (window.WKMap) WKMap.setOptions({ extended: S.settings.extended }); }
+      if (k === 'extended' || k.startsWith('feat_')) {
+        extendedNav();
+        if (has('env')) loadEnvLib().catch(() => {});
+        if (!has('mapx')) closeQuadView();
+        if (window.WKMap) WKMap.setOptions({ extended: has('mapx') });
+        keepScroll(renderSettings); // Abschnitte (Zusatzfunktionen, Feineinstellungen) erscheinen oder verschwinden
+        const f = document.getElementById('s_' + k); if (f) f.focus({ preventScroll: true });
+      }
     };
     $('#view-settings').onclick = async e => {
       const fv = e.target.closest('[data-fav]');
