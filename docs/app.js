@@ -32,7 +32,11 @@
     ['mapx', 'Karten-Extras', 'Wind, Satellit, Warngebiete, Messstationen, Pegel, Talsperren, Überflutungsflächen und Vierfach-Ansicht'],
     ['tune', 'Feineinstellungen', 'Warnschwellen, Wetterquellen einzeln abschalten, Regenradar-Prognose und Kachelmannwetter-Links'],
   ];
-  const has = f => !!(S.settings.extended || (S.settings.feat || {})[f]);
+  // „Leicht lesbar“ (big): große Schrift, nur das Wichtigste, keine Zusatzfunktionen
+  const has = f => !S.settings.big && !!(S.settings.extended || (S.settings.feat || {})[f]);
+  const MODES3 = [['big', 'Leicht lesbar', 'Große Schrift, nur das Wichtigste'], ['normal', 'Normal', 'Übersichtliche Wetter-App'], ['extended', 'Erweitert', 'Alle Funktionen und Details']];
+  const modeOf = st => st.big ? 'big' : st.extended ? 'extended' : 'normal';
+  const applyBig = () => document.body.classList.toggle('big', !!S.settings.big);
 
   // ---------- Start ----------
   async function init() {
@@ -53,6 +57,7 @@
     if (q.get('loc')) S.active = q.get('loc');
     if (!S.locs.find(l => l.id === S.active)) S.active = S.locs[0] && S.locs[0].id;
     bind();
+    applyBig();
     extendedNav();
     go(S.locs.length ? (q.get('view') || 'weather') : 'places');
     await updateGps();
@@ -179,6 +184,7 @@
     }
     const cons = WK.consensus(data);
     const evs = WK.events({ ...loc, name: locName(loc) }, data, cons, S.settings);
+    if (S.settings.big) { v.innerHTML = bigHtml(loc, data, cons, evs); return; }
     v.innerHTML = '<div class="wx">' + heroHtml(loc, data, cons) + '<div class="wrap">' + warnStrip(evs) + hoursHtml(cons) + extra('dryHtml', cons) + todayHtml(cons) + obsHtml(loc, cons) + extra('sunHtml', cons, { ...loc, name: locName(loc) }) + daysHtml(cons) +
       (has('models') ? extra('favHtml', cons, WK.SOURCES, S.settings.favorites || []) + extra('spaghettiHtml', cons, WK.SOURCES, S.settings.favorites || []) + sourcesHtml(data) : '') +
       '</div></div><div class="foot">Daten von <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0), <a href="https://api.met.no" target="_blank" rel="noopener">MET Norway</a> und dem DWD über <a href="https://brightsky.dev" target="_blank" rel="noopener">Bright Sky</a></div>';
@@ -204,13 +210,7 @@
     const h = cons.now, today = cons.daily[0];
     const top = '<div class="hero-top"><div class="place">' + (loc.gps ? PIN : '') + esc(locName(loc)) + '</div><button class="refresh" id="btnRefresh" aria-label="Aktualisieren">' + (S.loading[loc.id] ? '<span class="spin">' + REFRESH + '</span>' : REFRESH) + '</button></div>';
     if (!h) return '<div class="hero">' + top + '<p class="muted">Für diesen Ort liegen gerade keine aktuellen Werte vor.</p></div>';
-    let line;
-    const nextRain = cons.hourly.slice(1, 12).find(x => x.pp >= 50);
-    if (h.pp >= 50) {
-      const dry = cons.hourly.slice(1, 24).find(x => x.pp < 30);
-      line = 'Es regnet gerade' + (dry ? ', trocken ab etwa ' + hh(dry.ts, data.offset) + ' Uhr.' : '.');
-    } else if (nextRain) line = 'Regen ab etwa ' + hh(nextRain.ts, data.offset) + ' Uhr, ' + nextRain.pp + ' % der Modelle sind sich einig.';
-    else line = 'Die nächsten 12 Stunden bleibt es trocken.';
+    const line = rainLine(cons, data, false);
     const age = Math.round((Date.now() - data.fetched) / 60e3);
     return '<div class="hero">' + top +
       '<div class="hero-main"><div class="temp">' + fmt(h.T.mean) + '<sup>°</sup></div>' +
@@ -220,6 +220,43 @@
       '<div class="hero-meta"><b>' + h.n + ' Quellen</b> sagen gerade ' + fmt(h.T.min) + '° bis ' + fmt(h.T.max) + '°, ' + (age < 1 ? 'eben aktualisiert' : 'Stand vor ' + age + ' Min.') + '</div>' +
       (window.WKObs && S.obs[loc.id] ? WKObs.heroLine(S.obs[loc.id]) : '') +
       plumeHtml(cons) + '</div>';
+  }
+
+  // Regen-Satz für den Kopf; simple = ohne Modell-Prozente (Leicht lesbar)
+  function rainLine(cons, data, simple) {
+    const h = cons.now, nextRain = cons.hourly.slice(1, 12).find(x => x.pp >= 50);
+    if (h.pp >= 50) {
+      const dry = cons.hourly.slice(1, 24).find(x => x.pp < 30);
+      return 'Es regnet gerade' + (dry ? ', trocken ab etwa ' + hh(dry.ts, data.offset) + ' Uhr.' : '.');
+    }
+    if (nextRain) return 'Regen ab etwa ' + hh(nextRain.ts, data.offset) + ' Uhr' + (simple ? '.' : ', ' + nextRain.pp + ' % der Modelle sind sich einig.');
+    return 'Die nächsten 12 Stunden bleibt es trocken.';
+  }
+
+  // ---------- Leicht lesbar: große Schrift, nur das Wichtigste ----------
+  function bigHtml(loc, data, cons, evs) {
+    const h = cons.now, D = cons.daily, off = cons.offset;
+    const top = '<div class="hero-top"><div class="place">' + (loc.gps ? PIN : '') + esc(locName(loc)) + '</div><button class="refresh" id="btnRefresh" aria-label="Aktualisieren">' + (S.loading[loc.id] ? '<span class="spin">' + REFRESH + '</span>' : REFRESH) + '</button></div>';
+    if (!h) return '<div class="bg">' + top + '<p class="bg-say">Für diesen Ort liegen gerade keine Werte vor.</p></div>';
+    const today = D[0];
+    const rainTxt = pp => pp >= 60 ? 'Regen' : pp >= 30 ? 'Vielleicht Regen' : 'Trocken';
+    let s = '<div class="bg">' + top;
+    s += '<div class="bg-now">' + WK.iconFor(h.k, h.night) + '<div><div class="bg-temp">' + fmt(h.T.mean) + '°</div><div class="bg-cond">' + WK.LABEL[h.k] + '</div></div></div>';
+    s += '<p class="bg-say">' + (today ? 'Heute ' + fmt(today.Tn.mean) + ' bis ' + fmt(today.Tx.mean) + ' Grad. ' : '') + esc(rainLine(cons, data, true)) + '</p>';
+    // Warnungen ausgeschrieben statt als Chips
+    const w = evs.filter(e => e.level !== 'info');
+    if (w.length) s += w.map(e => '<div class="bg-warn ' + e.level + '"><b>' + esc(evTitle(e)) + '</b><span>' + esc(e.body) + '</span></div>').join('');
+    // nächste Stunden in 3-Stunden-Schritten
+    const H = cons.hourly, idx = [0, 3, 6, 9, 12].filter(i => H[i]);
+    s += '<h2 class="bg-h">Die nächsten Stunden</h2><div class="bg-hours">' + idx.map(i => { const p = H[i];
+      return '<div class="bg-hr"><div class="t">' + (i === 0 ? 'Jetzt' : +hh(p.ts, off).slice(0, 2) + ' Uhr') + '</div>' + WK.iconFor(p.k, p.night) + '<div class="v">' + fmt(p.T.mean) + '°</div><div class="r' + (p.pp >= 30 ? ' wet' : '') + '">' + rainTxt(p.pp) + '</div></div>'; }).join('') + '</div>';
+    // nächste Tage
+    s += '<h2 class="bg-h">Die nächsten Tage</h2><div class="bg-days">' + D.slice(0, 6).map(d => {
+      const extra = d.G && d.G.mean >= 60 ? ', stürmisch' : d.S && d.S.mean >= 1 ? ', Schnee' : '';
+      return '<div class="bg-day"><div class="n">' + cap(WK.dayName(d.date, D[0].date)) + '</div>' + WK.iconFor(d.k) + '<div class="tt"><b>' + fmt(d.Tx.mean) + '°</b> / ' + fmt(d.Tn.mean) + '°</div><div class="r' + (d.pp >= 30 ? ' wet' : '') + '">' + rainTxt(d.pp) + extra + '</div></div>';
+    }).join('') + '</div>';
+    const age = Math.round((Date.now() - data.fetched) / 60e3);
+    return s + '<p class="bg-foot">' + (age < 1 ? 'Eben aktualisiert' : 'Stand vor ' + age + ' Minuten') + '. Zum Aktualisieren oben rechts tippen.</p></div>';
   }
 
   // Modellfächer: Spanne aller Modelle (Band), Mittel (Linie, Farbe nach Temperatur), Regenmenge (Balken) für 36 Std.
@@ -523,15 +560,16 @@
     const nu = (name, label, unit) => '<div class="row"><label for="s_' + name + '">' + label + '</label><span><input type="number" id="s_' + name + '" data-set="' + name + '" value="' + st[name] + '"> ' + unit + '</span></div>';
     let h = '<div class="ph"><h1>Einstellungen</h1><p>Ansicht und Benachrichtigungen</p></div><div class="wrap">';
     // Ansicht: Grundversion bleibt eine einfache Wetter-App, alles Weitere ist zuschaltbar
-    h += '<h2 class="grp">Ansicht</h2><div class="set">' + sw('extended', st.extended, 'Erweiterter Modus', 'Schaltet alle Zusatzfunktionen auf einmal ein. Aus: einfache Wetter-App, einzelne Zusatzfunktionen kannst du unten dazunehmen.') + '</div>';
-    if (st.extended) h += '<p class="grp-note">Alle Zusatzfunktionen sind eingeschaltet: ' + FEATS.map(f => f[1]).join(', ') + '.</p>';
-    else h += '<h2 class="grp">Zusatzfunktionen</h2><div class="set">' + FEATS.map(f => sw('feat_' + f[0], (st.feat || {})[f[0]], f[1], f[2])).join('') + '</div>';
+    const md = modeOf(st);
+    h += '<h2 class="grp">Ansicht</h2><div class="mode3" role="radiogroup" aria-label="Ansicht">' + MODES3.map(m => '<button type="button" role="radio" data-mode3="' + m[0] + '" aria-checked="' + (md === m[0]) + '"' + (md === m[0] ? ' class="on"' : '') + '><b>' + m[1] + '</b><span>' + m[2] + '</span></button>').join('') + '</div>';
+    if (md === 'extended') h += '<p class="grp-note">Alle Zusatzfunktionen sind eingeschaltet: ' + FEATS.map(f => f[1]).join(', ') + '.</p>';
+    else if (md === 'normal') h += '<h2 class="grp">Zusatzfunktionen</h2><div class="set">' + FEATS.map(f => sw('feat_' + f[0], (st.feat || {})[f[0]], f[1], f[2])).join('') + '</div>';
     h += '<h2 class="grp">Benachrichtigungen</h2><div class="set">';
     h += '<div class="row"><label>Push-Nachrichten<span class="sub">' + permTxt + '</span></label>' + (perm === 'granted' ? '<button class="btn sec" id="btnTest">Test</button>' : perm === 'default' ? '<button class="btn" id="btnPerm">Erlauben</button>' : '') + '</div>';
     h += sw('notify', st.notify, 'Hinweise senden', 'beim Öffnen und – als installierte App – regelmäßig im Hintergrund');
     h += sw('dwd', st.dwd, 'Amtliche DWD-Warnungen', 'für Orte in Deutschland');
     h += sw('nina', st.nina, 'NINA-Warnungen', 'Bevölkerungsschutz: MoWaS, KATWARN, BIWAPP, Hochwasser, Polizei');
-    h += '<div class="row"><label for="s_dwdMin">DWD ab Stufe</label><select id="s_dwdMin" data-set="dwdMin">' + [['minor', 'Gelb (Wetterwarnung)'], ['moderate', 'Orange (markant)'], ['severe', 'Rot (Unwetter)'], ['extreme', 'Violett (extrem)']].map(o => '<option value="' + o[0] + '"' + (st.dwdMin === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div>';
+    if (md !== 'big') h += '<div class="row"><label for="s_dwdMin">DWD ab Stufe</label><select id="s_dwdMin" data-set="dwdMin">' + [['minor', 'Gelb (Wetterwarnung)'], ['moderate', 'Orange (markant)'], ['severe', 'Rot (Unwetter)'], ['extreme', 'Violett (extrem)']].map(o => '<option value="' + o[0] + '"' + (st.dwdMin === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div>';
     h += sw('rainSoon', st.rainSoon, 'Regen in Kürze', 'wenn die Modelle in 1–3 Std. Regen erwarten');
     h += sw('snow', st.snow, 'Schnee') + '</div>';
     if (has('tune')) h += tuneHtml(st, sw, nu);
@@ -672,6 +710,19 @@
     $('#view-settings').onclick = async e => {
       const fv = e.target.closest('[data-fav]');
       if (fv) { toggleFav(fv.dataset.fav); return; }
+      const m3 = e.target.closest('[data-mode3]');
+      if (m3) {
+        const m = m3.dataset.mode3;
+        S.settings.big = m === 'big'; S.settings.extended = m === 'extended';
+        await WK.save('settings', S.settings);
+        applyBig(); extendedNav();
+        if (has('env')) loadEnvLib().catch(() => {});
+        if (!has('mapx')) closeQuadView();
+        if (window.WKMap) WKMap.setOptions({ extended: has('mapx') });
+        keepScroll(renderSettings);
+        const b = document.querySelector('[data-mode3="' + m + '"]'); if (b) b.focus({ preventScroll: true });
+        return;
+      }
       if (e.target.id === 'btnPerm') {
         const p = await Notification.requestPermission();
         if (p === 'granted') { await enableBackground(); notifyCheck(); }

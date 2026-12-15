@@ -11,6 +11,16 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v26 – 15.12.2026 – ManagerLol4 (mit Claude)
+- **Neue Ansicht „Leicht lesbar“** (z. B. für ältere Leute): sehr große Schrift und Symbole, kräftiger Kontrast,
+  nur das Wichtigste: Temperatur jetzt, ein Satz zu heute und Regen, Warnungen ausgeschrieben, die nächsten Stunden
+  in 3-Stunden-Schritten (5 Kacheln), die nächsten 6 Tage mit Höchst/Tiefst und „Trocken / Vielleicht Regen / Regen“.
+  Keine Modellprozente, Spannen oder Quellen. Einstellungen zeigen dann nur Ansicht und Benachrichtigungen.
+- In den Einstellungen oben jetzt **drei Ansichten zur Wahl: Leicht lesbar, Normal, Erweitert** (statt Schalter).
+  Bei „Normal“ bleiben die einzelnen Zusatzfunktionen aus v25 zuschaltbar.
+- Technik: `docs/app.js` (`bigHtml`, `rainLine`, `MODES3`, `modeOf`, `applyBig`; `has()` ist bei `big` immer aus),
+  `docs/core.js` (`DEFAULT_SETTINGS.big`), `docs/index.html` (CSS `.mode3`, `body.big`, `.bg-*`).
+
 ## v25 – 15.12.2026 – ManagerLol4 (mit Claude)
 - **Einstellungen aufgeräumt, Grundversion = einfache Wetter-App** (z. B. für Eltern): ohne Zusatzschalter nur Wetter, Stunden, 14 Tage,
   einfache Karte (Regenradar, Temperatur, Blitze), Warnungen und Benachrichtigungen. Keine Sterne, Quellenlisten, Schwellen usw.
