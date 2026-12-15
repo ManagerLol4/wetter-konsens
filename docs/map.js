@@ -22,7 +22,7 @@
     { id: 'sat', label: 'Satellit', ext: true },
     { id: 'warn', label: 'Warngebiete', ext: true },
   ];
-  const OVERLAYS = [{ id: 'stations', label: 'Messstationen' }, { id: 'gauges', label: 'Pegel' }, { id: 'dams', label: 'Talsperren' }];
+  const OVERLAYS = [{ id: 'stations', label: 'Messstationen' }, { id: 'gauges', label: 'Pegel' }, { id: 'dams', label: 'Talsperren' }, { id: 'flood', label: 'Überflutung' }];
   const WIND_MODELS = ['icon_seamless', 'ecmwf_ifs025', 'gfs_seamless'];
 
   let map, el, mode = copt.mode || 'radar', frames = [], idx = -1, timer = null, owned = [], hour = 0, refreshT = null, gridReq = 0;
@@ -94,6 +94,8 @@
       else if (local) viewAround(init.center, false); // mit Ort: ca. 100 km Umkreis; ohne: ganz Deutschland
       setMode(mode);
       for (const o of ovOn) applyOverlay(o, true);
+      // Popup-Knopf „Überflutungsflächen hier zeigen“ (mapx.js) schaltet die Ebene ein
+      map.on('wk-overlay', e => { if (e.on && !ovOn.has(e.id)) toggleOverlay(e.id); });
       if (copt.onReady) copt.onReady(api);
     });
     const mm = el.querySelector('.map-modes');
@@ -554,7 +556,7 @@
     const on = !ovOn.has(id);
     on ? ovOn.add(id) : ovOn.delete(id);
     el.querySelectorAll('[data-ov="' + id + '"]').forEach(b => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
-    applyOverlay(id, on);
+    applyOverlay(id, on).then(() => { if (id === 'flood' && on && window.WKMapX && WKMapX.FLOOD_NOTE) note(WKMapX.FLOOD_NOTE); });
   }
   async function applyOverlay(id, on) {
     if (!map || !map.isStyleLoaded()) return;

@@ -14,3 +14,4 @@
 .mx-lgs { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .mx-lg { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .mx-lg b { display: inline-block; width: 10px; height: 10px; border-radius: 1px; }
+.mx-flood { display: block; width: 100%; margin-top: 8px; padding: 7px 10px; border-radius: 4px; border: 1px solid #3d6fb5; background: #1f3552; color: #cfe2ff; font: inherit; font-weight: 600; cursor: pointer; }

@@ -212,7 +212,8 @@
       const f = e.features && e.features[0]; if (!f) return;
       if (h.popup) h.popup.remove();
       h.popup = new maplibregl.Popup({ className: 'mx-pop', closeButton: true, maxWidth: '260px', offset: 8 })
-        .setLngLat(f.geometry.coordinates).setHTML(def.pop(f.properties)).addTo(map);
+        .setLngLat(f.geometry.coordinates).setHTML(def.pop(f.properties) + (name !== 'stations' ? floodBtn : '')).addTo(map);
+      wireFlood(map, h.popup, f.geometry.coordinates);
     };
     h.enter = () => { map.getCanvas().style.cursor = 'pointer'; };
     h.leave = () => { map.getCanvas().style.cursor = ''; };
@@ -220,8 +221,49 @@
     st.h[name] = h;
   }
 
+  // ---------- Überflutungsflächen (amtliche Hochwassergefahrenkarten) ----------
+  // Bundesweit: Risikogebiete bei extremem Hochwasser (HQextrem) aus dem LAWA-Dienst der BfG.
+  // NRW zusätzlich genauer: Wassertiefen beim 100-jährlichen (HQ100) und häufigen Hochwasser (LANUV/MUNV).
+  // Das sind Flusshochwasser-Szenarien, keine Berechnung für einen Talsperrenbruch.
+  const BFG_EXT = 'https://geoportal.bafg.de/arcgis/rest/services/nHWGK-HWRK/Risikogebiete_L_RW/MapServer/export' +
+    '?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=512,512&format=png32&transparent=true&f=image';
+  const NRW_HW = 'https://www.wms.nrw.de/umwelt/HW_Gefahrenkarte';
+  const FLOOD = [
+    { id: 'mx-flood-ext', tiles: [BFG_EXT], opacity: 0.45, attr: 'BfG / LAWA Hochwassergefahrenkarten' },
+    { id: 'mx-flood-100', tiles: wmsTiles(NRW_HW, 'Tiefen_Ueberflutungsgebiet_mw', '', 512), opacity: 0.8, attr: 'Land NRW (Hochwassergefahrenkarte)' },
+    { id: 'mx-flood-hq', tiles: wmsTiles(NRW_HW, 'Grenze_der_ueberfluteten_Gebiete_hw', '', 512), opacity: 0.9, attr: 'Land NRW (Hochwassergefahrenkarte)' },
+  ];
+  function setFlood(map, on, before) {
+    for (const f of FLOOD) { if (map.getLayer(f.id)) map.removeLayer(f.id); if (map.getSource(f.id)) map.removeSource(f.id); }
+    if (!on) return { ok: true, n: 0, error: null };
+    // unter die Punkte (Pegel, Talsperren, Stationen) legen, damit diese antippbar bleiben
+    const pts = ['mx-gauges', 'mx-dams', 'mx-stations'].find(id => map.getLayer(id));
+    const bf = pts || (before && map.getLayer(before) ? before : undefined);
+    for (const f of FLOOD) {
+      map.addSource(f.id, { type: 'raster', tileSize: 512, maxzoom: 17, tiles: f.tiles, attribution: f.attr });
+      map.addLayer({ id: f.id, type: 'raster', source: f.id, paint: { 'raster-opacity': f.opacity, 'raster-fade-duration': 0 } }, bf);
+    }
+    return { ok: true, n: 1, error: null };
+  }
+  const FLOOD_NOTE = 'Überflutungsflächen aus den amtlichen Hochwassergefahrenkarten. Rot: Gebiet bei extremem Hochwasser (seltener als alle 100 Jahre, bundesweit). ' +
+    'In NRW zusätzlich blau die Wassertiefe beim 100-jährlichen Hochwasser (je dunkler, desto tiefer) und die Grenze beim häufigen Hochwasser. ' +
+    'Grobe Planungsgrundlage für Flüsse und Bäche mit Hochwasserrisiko, kein Talsperrenbruch und keine aktuelle Vorhersage.';
+
+  // Button im Popup: Überflutungsflächen einschalten und hineinzoomen
+  const floodBtn = '<button class="mx-flood" type="button">Überflutungsflächen hier zeigen</button>';
+  function wireFlood(map, popup, lngLat) {
+    const b = popup.getElement() && popup.getElement().querySelector('.mx-flood');
+    if (!b) return;
+    b.onclick = () => {
+      map.fire('wk-overlay', { id: 'flood', on: true });
+      map.flyTo({ center: lngLat, zoom: Math.max(map.getZoom(), 11.5), speed: 1.4 });
+      popup.remove();
+    };
+  }
+
   // Legt ein Overlay an bzw. entfernt es. Löst immer auf (nie reject): { ok, n, error }
   async function setOverlay(map, name, on, before) {
+    if (map && name === 'flood') { stOf(map).want.flood = !!on; return setFlood(map, on, before); }
     if (!map || !DEF[name]) return { ok: false, n: 0, error: null };
     const st = stOf(map);
     st.want[name] = !!on;
@@ -235,5 +277,5 @@
     return { ok: true, n: data.features.length, error: null };
   }
 
-  window.WKMapX = { RASTER, addRaster, legendHtml, note, OVERLAYS, setOverlay };
+  window.WKMapX = { RASTER, addRaster, legendHtml, note, OVERLAYS, setOverlay, FLOOD_NOTE };
 })();
