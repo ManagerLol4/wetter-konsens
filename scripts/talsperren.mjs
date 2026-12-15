@@ -234,6 +234,52 @@ async function lsa() {
 }
 
 // ---------------------------------------------------------------------------
+// Wupperverband (Bergisches Land): Hochwasserportal, Tabelle mit allen Talsperren direkt im HTML,
+// Werte alle 15 Min. Zelle: <span title='Vollstau: 23,76 hm³'>68% / 16,04 hm³</span><br /><small>15.12.26 21:45</small>
+const WV_POS = {
+  'Bever-Talsperre': [51.157, 7.386], 'Brucher-Talsperre': [51.078, 7.560], 'Eschbachtalsperre': [51.159, 7.237],
+  'Große Dhünn-Talsperre': [51.071, 7.218], 'Vorsperre Große Dhünn': [51.083, 7.262], 'Herbringhauser Talsperre': [51.224, 7.271],
+  'Kerspe-Talsperre': [51.136, 7.510], 'Lingese-Talsperre': [51.098, 7.538], 'Neyetalsperre': [51.144, 7.408],
+  'Panzer-Talsperre': [51.179, 7.272], 'Ronsdorfer Talsperre': [51.220, 7.184], 'Schevelinger-Talsperre': [51.138, 7.433],
+  'Stauanlage Dahlhausen': [51.226, 7.318], 'Stausee Beyenburg': [51.250, 7.293], 'Wupper-Talsperre': [51.181, 7.315],
+};
+async function wupper() {
+  const op = 'Wupperverband', base = 'https://hochwasserportal.wupperverband.de/Talsperren/';
+  const html = await get(base);
+  if (!html) throw new Error('Seite nicht erreichbar');
+  const out = [];
+  for (const row of html.split(/<div class="row acv-/).slice(1)) {
+    const nm = row.match(/data-type="Name">([\s\S]*?)<\/div>/);
+    const name = nm && nm[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const pos = name && WV_POS[name];
+    const s = row.match(/data-type="Speicherinhalt">[\s\S]*?title='Vollstau: ([\d.,]+) hm³'>\s*\d+\s*% \/ ([\d.,]+) hm³<\/span><br \/>\s*<small>([^<]+)<\/small>/);
+    if (!pos || !s) continue;
+    // Datum "15.12.26 21:45" -> vierstelliges Jahr
+    const t = s[3].trim().replace(/^(\d{1,2}\.\d{1,2}\.)(\d{2})\s/, '$120$2 ');
+    out.push(item(op, base + encodeURIComponent(name) + '/', 'wv-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name, 'Bergisches Land (NRW)',
+      pos[0], pos[1], num(s[2]), num(s[1]), deTime(t)));
+  }
+  return out;
+}
+
+// Wahnbachtalsperrenverband (Rhein-Sieg-Kreis): wöchentlicher Wert als Text
+// "Aktuelle Daten vom 14. Dezember 2026: Staupegel: 116,99 mNN, Stauinhalt: 28,07 Mio. m3, Füllungsgrad: 68,62 %"
+async function wahnbach() {
+  const url = 'https://www.wahnbach.de/die-wahnbachtalsperre/zahlen-und-fakten/pegelstand-stausee.html';
+  const html = await get(url);
+  if (!html) throw new Error('Seite nicht erreichbar');
+  const txt = html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ');
+  const m = txt.match(/Daten vom (\d{1,2})\.\s*([A-Za-zäÄ]+)\s+(\d{4})[\s\S]{0,200}?Stauinhalt:\s*([\d.,]+)\s*Mio[\s\S]{0,80}?Füllungsgrad:\s*([\d.,]+)\s*%/);
+  if (!m) return [];
+  const MON = ['januar', 'februar', 'märz', 'april', 'mai', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'dezember'];
+  const mo = MON.indexOf(m[2].toLowerCase()) + 1;
+  const vol = num(m[4]), pc = num(m[5]);
+  if (!mo || vol == null || !pc) return [];
+  const date = deTime(m[1] + '.' + mo + '.' + m[3] + ' 08:00');
+  return [item('Wahnbachtalsperrenverband', url, 'wahnbach', 'Wahnbachtalsperre', 'Rhein-Sieg-Kreis (NRW)', 50.821, 7.309, vol, vol / pc * 100, date)];
+}
+
+// ---------------------------------------------------------------------------
 const SOURCES = [
   ['Harzwasserwerke', 'https://www.harzwasserwerke.de/infoservice/talis-talsperrendaten/', harz],
   ['Ruhrverband', 'https://www.talsperrenleitzentrale-ruhr.de/online-daten/talsperren', ruhr],
@@ -241,6 +287,8 @@ const SOURCES = [
   ['Wasserverband Eifel-Rur', 'https://wver.de/talsperren/', wver],
   ['Thüringer Fernwasserversorgung', 'https://www.thueringer-fernwasser.de/rund-ums-wasser/aktuelle-talsperrendaten.html', thueringen],
   ['Talsperrenbetrieb Sachsen-Anhalt', 'https://www.talsperrenbetrieb.de/#Talsperren', lsa],
+  ['Wupperverband', 'https://hochwasserportal.wupperverband.de/Talsperren/', wupper],
+  ['Wahnbachtalsperrenverband', 'https://www.wahnbach.de/die-wahnbachtalsperre/zahlen-und-fakten/pegelstand-stausee.html', wahnbach],
 ];
 
 // Zuletzt veröffentlichte Datei: erst die GitHub-Pages-Adresse, sonst die Datei im Arbeitsordner
@@ -257,7 +305,7 @@ async function previous() {
 
 const prev = await previous();
 const prevAge = prev ? (Date.now() - Date.parse(prev.updated)) / 60000 : Infinity;
-if (prev && prevAge < MAX_AGE_MIN && (prev.sources || []).every(s => s.ok) && !process.argv.includes('--force')) {
+if (prev && prevAge < MAX_AGE_MIN && (prev.sources || []).every(s => s.ok) && (prev.sources || []).length === SOURCES.length && !process.argv.includes('--force')) {
   await mkdir('docs/data', { recursive: true });
   await writeFile(OUT, JSON.stringify(prev));
   console.log('Talsperren: letzte Daten sind', Math.round(prevAge), 'Min. alt, übernommen.');

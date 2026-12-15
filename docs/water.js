@@ -106,7 +106,7 @@
     catch (e) { return { ok: false, missing: true }; } // Datei gibt es (noch) nicht: Abschnitt still weglassen
     const list = (j.reservoirs || []).filter(r => r.lat != null && r.lon != null)
       .map(r => Object.assign({}, r, { dist: km(loc.lat, loc.lon, r.lat, r.lon) }))
-      .filter(r => r.dist <= 150).sort((a, b) => a.dist - b.dist).slice(0, 8);
+      .filter(r => r.dist <= 150).sort((a, b) => a.dist - b.dist).slice(0, 12); // nächstgelegene zuerst
     return { ok: true, updated: j.updated, list };
   }
 
