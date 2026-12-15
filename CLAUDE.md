@@ -4,8 +4,11 @@ Zwei Leute entwickeln parallel (ManagerLol4 und Luca), jeweils oft mit Claude. D
 des anderen im Code suchen muss:
 
 ## Vor dem Arbeiten
-1. `git pull --rebase` – der andere hat evtl. inzwischen gepusht.
+1. `git pull --rebase` – der andere hat evtl. inzwischen gepusht. Danach CHANGELOG.md neu lesen, falls sich etwas geändert hat.
 2. **[CHANGELOG.md](CHANGELOG.md) lesen** (oben stehen die neuesten Änderungen). Das ersetzt das Durchsuchen der Commits.
+   Claude Code lädt sie über die folgende Zeile automatisch bei jedem Start mit:
+
+@CHANGELOG.md
 
 ## Bei jeder veröffentlichten Änderung
 1. Versionsnummer in `docs/sw.js` um 1 erhöhen (`const SHELL = 'wk-shell-vNN'`) – sonst laden die Handys die neue Fassung nicht.
