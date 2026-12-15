@@ -34,7 +34,7 @@
   ];
   // „Leicht lesbar“ (big): große Schrift, nur das Wichtigste, keine Zusatzfunktionen
   const has = f => !S.settings.big && !!(S.settings.extended || (S.settings.feat || {})[f]);
-  const MODES3 = [['big', 'Leicht lesbar', 'Große Schrift, nur das Wichtigste'], ['normal', 'Normal', 'Übersichtliche Wetter-App'], ['extended', 'Erweitert', 'Alle Funktionen und Details']];
+  const MODES3 = [['big', 'Rentnermodus', 'Große Schrift, nur das Wichtigste'], ['normal', 'Normal', 'Übersichtliche Wetter-App'], ['extended', 'Erweitert', 'Alle Funktionen und Details']];
   const modeOf = st => st.big ? 'big' : st.extended ? 'extended' : 'normal';
   const applyBig = () => document.body.classList.toggle('big', !!S.settings.big);
 
@@ -239,6 +239,8 @@
     const top = '<div class="hero-top"><div class="place">' + (loc.gps ? PIN : '') + esc(locName(loc)) + '</div><button class="refresh" id="btnRefresh" aria-label="Aktualisieren">' + (S.loading[loc.id] ? '<span class="spin">' + REFRESH + '</span>' : REFRESH) + '</button></div>';
     if (!h) return '<div class="bg">' + top + '<p class="bg-say">Für diesen Ort liegen gerade keine Werte vor.</p></div>';
     const today = D[0];
+    const LONG = { Mo: 'Montag', Di: 'Dienstag', Mi: 'Mittwoch', Do: 'Donnerstag', Fr: 'Freitag', Sa: 'Samstag', So: 'Sonntag' };
+    const dayLong = (k, ref) => { const n = cap(WK.dayName(k, ref)); return LONG[n.replace('.', '')] || n; };
     const rainTxt = pp => pp >= 60 ? 'Regen' : pp >= 30 ? 'Vielleicht Regen' : 'Trocken';
     let s = '<div class="bg">' + top;
     s += '<div class="bg-now">' + WK.iconFor(h.k, h.night) + '<div><div class="bg-temp">' + fmt(h.T.mean) + '°</div><div class="bg-cond">' + WK.LABEL[h.k] + '</div></div></div>';
@@ -246,14 +248,25 @@
     // Warnungen ausgeschrieben statt als Chips
     const w = evs.filter(e => e.level !== 'info');
     if (w.length) s += w.map(e => '<div class="bg-warn ' + e.level + '"><b>' + esc(evTitle(e)) + '</b><span>' + esc(e.body) + '</span></div>').join('');
-    // nächste Stunden in 3-Stunden-Schritten
-    const H = cons.hourly, idx = [0, 3, 6, 9, 12].filter(i => H[i]);
-    s += '<h2 class="bg-h">Die nächsten Stunden</h2><div class="bg-hours">' + idx.map(i => { const p = H[i];
-      return '<div class="bg-hr"><div class="t">' + (i === 0 ? 'Jetzt' : +hh(p.ts, off).slice(0, 2) + ' Uhr') + '</div>' + WK.iconFor(p.k, p.night) + '<div class="v">' + fmt(p.T.mean) + '°</div><div class="r' + (p.pp >= 30 ? ' wet' : '') + '">' + rainTxt(p.pp) + '</div></div>'; }).join('') + '</div>';
-    // nächste Tage
-    s += '<h2 class="bg-h">Die nächsten Tage</h2><div class="bg-days">' + D.slice(0, 6).map(d => {
+    // Stunden als seitlich scrollbare Kacheln (Tageswechsel mit Tagesnamen)
+    const H = cons.hourly;
+    const tiles = (list, first) => '<div class="bg-hours">' + list.map((p, j) => {
+      const hr = +hh(p.ts, off).slice(0, 2);
+      const lab = first && j === 0 ? 'Jetzt' : hr + ' Uhr';
+      const day = first && j > 0 && hr === 0 ? '<div class="d">' + dayLong(WK.dayKey(p.ts, off), WK.dayKey(H[0].ts, off)) + '</div>' : '';
+      return '<div class="bg-hr' + (day ? ' nd' : '') + '">' + day + '<div class="t">' + lab + '</div>' + WK.iconFor(p.k, p.night) + '<div class="v">' + fmt(p.T.mean) + '°</div><div class="r' + (p.pp >= 30 ? ' wet' : '') + '">' + rainTxt(p.pp) + '</div></div>';
+    }).join('') + '</div>';
+    s += '<h2 class="bg-h">Die nächsten 48 Stunden</h2><p class="bg-hint">Zur Seite wischen für weitere Stunden</p>' + tiles(H.slice(0, 49), true);
+    // nächste Tage, antippen klappt die Stunden des Tages auf
+    s += '<h2 class="bg-h">Die nächsten Tage</h2><p class="bg-hint">Tag antippen für die einzelnen Stunden</p><div class="bg-days">' + D.slice(0, 7).map(d => {
       const extra = d.G && d.G.mean >= 60 ? ', stürmisch' : d.S && d.S.mean >= 1 ? ', Schnee' : '';
-      return '<div class="bg-day"><div class="n">' + cap(WK.dayName(d.date, D[0].date)) + '</div>' + WK.iconFor(d.k) + '<div class="tt"><b>' + fmt(d.Tx.mean) + '°</b> / ' + fmt(d.Tn.mean) + '°</div><div class="r' + (d.pp >= 30 ? ' wet' : '') + '">' + rainTxt(d.pp) + extra + '</div></div>';
+      const open = S.bigDay === d.date;
+      let r = '<button type="button" class="bg-day' + (open ? ' open' : '') + '" data-bigday="' + d.date + '" aria-expanded="' + open + '"><div class="n">' + dayLong(d.date, D[0].date) + '</div>' + WK.iconFor(d.k) + '<div class="tt"><b>' + fmt(d.Tx.mean) + '°</b> / ' + fmt(d.Tn.mean) + '°</div><div class="r' + (d.pp >= 30 ? ' wet' : '') + '">' + rainTxt(d.pp) + extra + '</div><span class="chev" aria-hidden="true">›</span></button>';
+      if (open) {
+        const dh = H.filter(p => WK.dayKey(p.ts, off) === d.date);
+        r += '<div class="bg-dayhours">' + (dh.length ? tiles(dh, false) : '<p class="bg-hint">Für diesen Tag gibt es noch keine Stundenwerte.</p>') + '</div>';
+      }
+      return r;
     }).join('') + '</div>';
     const age = Math.round((Date.now() - data.fetched) / 60e3);
     return s + '<p class="bg-foot">' + (age < 1 ? 'Eben aktualisiert' : 'Stand vor ' + age + ' Minuten') + '. Zum Aktualisieren oben rechts tippen.</p></div>';
@@ -624,6 +637,17 @@
     $('#view-weather').onclick = e => {
       if (e.target.closest('#btnRefresh')) { const l = S.locs.find(x => x.id === S.active); if (l) refresh(l).then(notifyCheck); return; }
       if (e.target.closest('[data-go]')) { go(e.target.closest('[data-go]').dataset.go); return; }
+      // Rentnermodus: Tag auf-/zuklappen
+      const bd = e.target.closest('[data-bigday]');
+      if (bd) {
+        const id = bd.dataset.bigday;
+        S.bigDay = S.bigDay === id ? null : id;
+        const strip = document.querySelector('#view-weather .bg-hours'), sx = strip ? strip.scrollLeft : 0;
+        keepScroll(renderWeather);
+        const strip2 = document.querySelector('#view-weather .bg-hours'); if (strip2) strip2.scrollLeft = sx;
+        const b = document.querySelector('[data-bigday="' + id + '"]'); if (b) b.focus({ preventScroll: true });
+        return;
+      }
       // Stern: Favorit umschalten, ohne Tag/Stunde auf- oder zuzuklappen; offene Quellenliste, Scroll-Positionen und Fokus bleiben
       const fv = e.target.closest('[data-fav]');
       if (fv) {

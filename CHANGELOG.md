@@ -11,6 +11,12 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v27 – 15.12.2026 – ManagerLol4 (mit Claude)
+- „Leicht lesbar“ heißt jetzt **„Rentnermodus“**.
+- Stunden oben **stündlich für 48 Stunden**, seitlich wischbar; beim Tageswechsel steht der Tagesname über der Kachel.
+- **Tage antippen** klappt die einzelnen Stunden dieses Tages auf (gleiche Kacheln, wischbar); Wochentage ausgeschrieben.
+- Technik: `docs/app.js` (`bigHtml`: `tiles()`, `S.bigDay`, Klick auf `[data-bigday]`, Scrollposition bleibt), `docs/index.html` (`.bg-hours` scrollbar, `.bg-day` als Knopf, `.bg-dayhours`).
+
 ## v26 – 15.12.2026 – ManagerLol4 (mit Claude)
 - **Neue Ansicht „Leicht lesbar“** (z. B. für ältere Leute): sehr große Schrift und Symbole, kräftiger Kontrast,
   nur das Wichtigste: Temperatur jetzt, ein Satz zu heute und Regen, Warnungen ausgeschrieben, die nächsten Stunden
