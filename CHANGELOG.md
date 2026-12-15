@@ -11,6 +11,10 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## Workflow – 15.12.2026 – ManagerLol4 (mit Claude)
+- Keine App-Änderung (Version bleibt v27). `.github/workflows/pages.yml`: Veröffentlichen wird bei der GitHub-Störung
+  „No artifacts named github-pages“ nach 30 s und 60 s erneut versucht, statt sofort mit „Run failed“-Mail abzubrechen.
+
 ## v27 – 15.12.2026 – ManagerLol4 (mit Claude)
 - „Leicht lesbar“ heißt jetzt **„Rentnermodus“**.
 - Stunden oben **stündlich für 48 Stunden**, seitlich wischbar; beim Tageswechsel steht der Tagesname über der Kachel.
