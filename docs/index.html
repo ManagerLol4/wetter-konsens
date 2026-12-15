@@ -337,6 +337,11 @@ body.big .row .sub { font-size: 15px; }
 .bg-day .chev { grid-area: c; font-size: 30px; line-height: 1; transition: transform .2s; opacity: .7; }
 .bg-day.open .chev { transform: rotate(90deg); }
 .bg-dayhours { padding: 2px 0 14px; }
+.bg-ag { width: 14px; height: 14px; border-radius: 50%; display: inline-block; margin: 0 8px 0 10px; vertical-align: 1px; background: var(--ok); }
+.bg-ag.mittel { background: var(--warn); }
+.bg-ag.gering { background: var(--severe); }
+.bg-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 16px; margin: -2px 0 6px; align-items: center; }
+.bg-legend .bg-ag { margin: 0 6px 0 0; }
 .bg-day .n { grid-area: n; font-size: 21px; font-weight: 600; }
 .bg-day > .wi { grid-area: i; font-size: 42px; }
 .bg-day .tt { grid-area: tt; font-size: 22px; text-align: right; }

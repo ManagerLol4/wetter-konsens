@@ -258,10 +258,14 @@
     }).join('') + '</div>';
     s += '<h2 class="bg-h">Die nächsten 48 Stunden</h2><p class="bg-hint">Zur Seite wischen für weitere Stunden</p>' + tiles(H.slice(0, 49), true);
     // nächste Tage, antippen klappt die Stunden des Tages auf
-    s += '<h2 class="bg-h">Die nächsten Tage</h2><p class="bg-hint">Tag antippen für die einzelnen Stunden</p><div class="bg-days">' + D.slice(0, 7).map(d => {
+    // Einigkeit der Modelle wie in der normalen Ansicht als Farbe, hier zusätzlich mit Wort
+    const AG = { hoch: 'sicher', mittel: 'ziemlich sicher', gering: 'unsicher' };
+    const agDot = a => '<span class="bg-ag ' + a + '" aria-hidden="true"></span>';
+    s += '<h2 class="bg-h">Die nächsten Tage</h2><p class="bg-hint">Tag antippen für die einzelnen Stunden</p>' +
+      '<p class="bg-legend">Vorhersage: ' + Object.keys(AG).map(k => '<span>' + agDot(k) + AG[k] + '</span>').join('') + '</p><div class="bg-days">' + D.slice(0, 7).map(d => {
       const extra = d.G && d.G.mean >= 60 ? ', stürmisch' : d.S && d.S.mean >= 1 ? ', Schnee' : '';
       const open = S.bigDay === d.date;
-      let r = '<button type="button" class="bg-day' + (open ? ' open' : '') + '" data-bigday="' + d.date + '" aria-expanded="' + open + '"><div class="n">' + dayLong(d.date, D[0].date) + '</div>' + WK.iconFor(d.k) + '<div class="tt"><b>' + fmt(d.Tx.mean) + '°</b> / ' + fmt(d.Tn.mean) + '°</div><div class="r' + (d.pp >= 30 ? ' wet' : '') + '">' + rainTxt(d.pp) + extra + '</div><span class="chev" aria-hidden="true">›</span></button>';
+      let r = '<button type="button" class="bg-day' + (open ? ' open' : '') + '" data-bigday="' + d.date + '" aria-expanded="' + open + '"><div class="n">' + dayLong(d.date, D[0].date) + (AG[d.agree] ? agDot(d.agree) + '<span class="sr">Vorhersage ' + AG[d.agree] + '</span>' : '') + '</div>' + WK.iconFor(d.k) + '<div class="tt"><b>' + fmt(d.Tx.mean) + '°</b> / ' + fmt(d.Tn.mean) + '°</div><div class="r' + (d.pp >= 30 ? ' wet' : '') + '">' + rainTxt(d.pp) + extra + '</div><span class="chev" aria-hidden="true">›</span></button>';
       if (open) {
         const dh = H.filter(p => WK.dayKey(p.ts, off) === d.date);
         r += '<div class="bg-dayhours">' + (dh.length ? tiles(dh, false) : '<p class="bg-hint">Für diesen Tag gibt es noch keine Stundenwerte.</p>') + '</div>';

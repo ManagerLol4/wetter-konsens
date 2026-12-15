@@ -11,6 +11,11 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v28 – 15.12.2026 – ManagerLol4 (mit Claude)
+- Rentnermodus: **Einigkeit der Modelle als Farbpunkt** neben jedem Tag (grün = sicher, orange = ziemlich sicher,
+  rot = unsicher) mit Legende darüber, gleiche Bedeutung wie die Punkte in der normalen Ansicht.
+- Technik: `docs/app.js` (`bigHtml`: `AG`, `agDot`), `docs/index.html` (`.bg-ag`, `.bg-legend`).
+
 ## Workflow – 15.12.2026 – ManagerLol4 (mit Claude)
 - Keine App-Änderung (Version bleibt v27). `.github/workflows/pages.yml`: Veröffentlichen wird bei der GitHub-Störung
   „No artifacts named github-pages“ nach 30 s und 60 s erneut versucht, statt sofort mit „Run failed“-Mail abzubrechen.
