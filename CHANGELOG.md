@@ -1,0 +1,69 @@
+# Änderungen – Wetter-Konsens
+
+Was ist neu in welcher Version? Die **Versionsnummer** ist die Zahl im Cache-Namen in
+[`docs/sw.js`](docs/sw.js) (`const SHELL = 'wk-shell-vNN'`). Sie steigt bei jeder veröffentlichten
+Änderung um 1, damit die Handys die neue Fassung laden.
+
+Neueste Version oben. Jeder Eintrag: Version, Datum, wer, was sich für Nutzer ändert,
+und kurz **Technik** (welche Dateien/Quellen), damit niemand den Code durchsuchen muss.
+
+Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, wer was gebaut hat.
+
+---
+
+## v24 – 15.12.2026 – ManagerLol4 (mit Claude)
+- **Karte: neue Ebene „Überflutung“** (nur mit „Erweiterte Anzeige“). Zeigt die amtlichen Hochwassergefahrenkarten:
+  rot das Gebiet bei extremem Hochwasser (bundesweit), in NRW zusätzlich blau die Wassertiefe beim 100-jährlichen
+  Hochwasser und die Grenze beim häufigen Hochwasser.
+- Im Popup von Pegeln und Talsperren gibt es den Knopf **„Überflutungsflächen hier zeigen“** (schaltet die Ebene ein und zoomt hin).
+- Hinweis in der App: Flusshochwasser-Szenarien, **kein Talsperrenbruch, keine aktuelle Vorhersage**.
+- Technik: `docs/mapx.js` (`setFlood`, `FLOOD`, `wireFlood`), `docs/map.js` (Overlay `flood`, Ereignis `wk-overlay`), `docs/mapx.css` (`.mx-flood`).
+  Quellen: BfG/LAWA `geoportal.bafg.de/arcgis/rest/services/nHWGK-HWRK/Risikogebiete_L_RW` (ArcGIS export) und
+  WMS `www.wms.nrw.de/umwelt/HW_Gefahrenkarte` (Layer `Tiefen_Ueberflutungsgebiet_mw`, `Grenze_der_ueberfluteten_Gebiete_hw`). Beide erlauben CORS.
+
+## v23 – 15.12.2026 – ManagerLol4 (mit Claude)
+- **Talsperren ergänzt:** alle 15 Talsperren des **Wupperverbands** (Wupper, Bever, Große Dhünn, Kerspe, Herbringhausen, Ronsdorf,
+  Eschbach, Panzer, Neye, Lingese, Brucher, Schevelingen, Beyenburg, Dahlhausen, Vorsperre Große Dhünn) und die **Wahnbachtalsperre**.
+- Bereich Umwelt zeigt bis zu **12** statt 8 Talsperren, nächstgelegene zuerst.
+- Technik: `scripts/talsperren.mjs` (Parser `wupper()` – Hochwasserportal, 15-Min.-Werte; `wahnbach()` – wöchentlich),
+  Koordinaten aus OpenStreetMap in `WV_POS`. Skript holt neu, wenn sich die Zahl der Quellen ändert. `docs/water.js` (`slice(0, 12)`).
+- Offen: **Aggerverband** (Agger-, Genkel-, Wiehltalsperre) veröffentlicht nur Wasserstände, keine Füllmengen (ArcGIS-Dienst `services1.arcgis.com/DyhUJeXeQjQXXSX0`).
+
+## v18 – v22 – 13.12.2026 – Luca
+- **Neues Aussehen:** eigene Wettersymbole (SVG statt Emoji), Temperaturkurve mit Spanne der Modelle oben, ruhigeres Layout, neue Navigationssymbole.
+- **Responsiv:** Seitenleiste ab Tablet, zwei Spalten auf dem Desktop.
+- **Erweiterte Anzeige** (Schalter in den Einstellungen, standardmäßig aus): Bereich **Umwelt** mit Pegeln (PEGELONLINE),
+  Abflussvorhersage (GloFAS über Open-Meteo), Talsperren, Luftqualität, Pollen, Wahrscheinlichkeiten; trockene Zeiten,
+  Sonne und Mond, alle Modelle als Linien, Lieblingsmodelle mit Abweichung vom Durchschnitt.
+- **Karte:** Vierfach-Ansicht mit gekoppelter Bewegung und Zeit, Wind, Satellit (EUMETSAT), DWD-Warngebiete, Pegel, Talsperren, Messstationen.
+- **Gemessen:** aktuelle Werte der nächsten DWD-Station und privater Stationen (Sensor.Community) mit Vergleich zur Vorhersage.
+- Fällt eine Quelle aus (z. B. Open-Meteo-Tageslimit), werden ihre letzten Werte bis 6 Std. weiterverwendet.
+- Technik: neue Dateien `docs/atmo.*`, `docs/extras.*`, `docs/water.*`, `docs/mapx.*`, `docs/obs.js`;
+  GitHub-Ablauf holt zusätzlich `scripts/talsperren.mjs`, `scripts/sensors.mjs`, `scripts/pollen.mjs` → `docs/data/*.json`.
+
+## v17 – 13.12.2026 – ManagerLol4 (mit Claude)
+- Karte: Knopf **„Bei Kachelmannwetter ansehen“** (Regenradar bzw. Blitze). Ort-Knopf ◎ bleibt immer über dem Panel.
+
+## v16 – 13.12.2026 – ManagerLol4 (mit Claude)
+- Spannen werden mit Strich geschrieben („2–7°“ statt „2…7°“).
+
+## v15 – 13.12.2026 – ManagerLol4 (mit Claude)
+- Alte gespeicherte Wetterdaten (ohne Wind/Luftfeuchte) werden sofort neu geholt.
+- Technik: `DATA_VERSION` in `docs/core.js` – **erhöhen, wenn sich das Format der gespeicherten Daten ändert.**
+
+## v14 – 13.12.2026 – ManagerLol4 (mit Claude)
+- Updates kommen sofort an: Service Worker holt Dateien immer frisch vom Server (`cache: 'no-cache'`), nicht mehr aus dem 10-Minuten-Browsercache.
+
+## v13 – 13.12.2026 – ManagerLol4 (mit Claude)
+- **Startseite: Uhrzeit antippen** öffnet Details: Temperatur (gefühlt), Regen in mm mit Spanne und Anteil der Modelle,
+  Wind mit Richtung, Böen, Bewölkung, Luftfeuchte, Schnee/Gewitter, Regensumme bis dahin, Tabelle aller Quellen.
+- Technik: `hourDetailHtml()` in `docs/app.js`; Wind, Windrichtung, Luftfeuchte, gefühlte Temperatur zusätzlich in `docs/core.js` (Open-Meteo, yr.no, MOSMIX).
+
+## bis v12 – 13.12.2026 – ManagerLol4 (mit Claude)
+- Grundversion: Durchschnitt aus 15 Wettermodellen + yr.no + DWD-MOSMIX, Orte, DWD- und NINA-Warnungen, Push-Hinweise.
+- Karten (MapLibre): ein Regenradar (RainViewer weltweit, DWD-Radar über Bright Sky für Deutschland, inkl. ca. 2 Std. Nowcast),
+  danach Vorhersage bis +48 Std. aus ICON-EU (DWD, vorgeladen per GitHub-Ablauf `scripts/icon.mjs`) gemischt mit dem Durchschnitt aus 6 Modellen;
+  Temperatur, Blitze. Schnellwahl Jetzt/+1/+3/+6/+12/+24/+48 h, Karte startet mit ca. 100 km um den Ort.
+- Einstellungen: „Prognose nur aus ICON-EU“, Kachelmannwetter-Links (inkl. YouTube-Kanal).
+- App lädt neue Versionen automatisch (auch beim Zurückholen aus dem Hintergrund).
+- **Home Assistant:** Paket `homeassistant/wetter_konsens.yaml` (DWD-Warnungen sofort, Vorschau auf morgen um 18:30) – beim Repo-Besitzer eingespielt.
