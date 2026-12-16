@@ -143,11 +143,11 @@
   function localHour(epoch, off) { return new Date((epoch + off) * 1000).getUTCHours(); }
 
   // ---------- Abruf ----------
-  async function fetchOpenMeteo(loc, models) {
+  async function fetchOpenMeteo(loc, models, days) {
     if (!models.length) return { offset: null, tz: null, series: {} };
     const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + loc.lat + '&longitude=' + loc.lon +
       '&hourly=temperature_2m,precipitation,wind_gusts_10m,weather_code,cloud_cover,snowfall,wind_speed_10m,wind_direction_10m,relative_humidity_2m,apparent_temperature' +
-      '&models=' + models.join(',') + '&forecast_days=14&timezone=auto&timeformat=unixtime';
+      '&models=' + models.join(',') + '&forecast_days=' + (days || 14) + '&timezone=auto&timeformat=unixtime';
     const j = await getJSON(url, 25000);
     const h = j.hourly, series = {};
     for (const m of models) {
@@ -267,6 +267,20 @@
       if (omR.status !== 'fulfilled' && prev.offset != null) { offset = prev.offset; tz = prev.tz; }
     }
     return { v: DATA_VERSION, fetched: Date.now(), offset, tz, series, alerts, nina, status, kept };
+  }
+
+  // Punktvorhersage für einen angetippten Kartenpunkt: wenige Quellen, nur 3 Tage
+  // (ein kleiner Open-Meteo-Abruf schont das Tageslimit; yr.no und MOSMIX sind frei). Ergebnis wie fetchAll → consensus().
+  const POINT_MODELS = ['icon_seamless', 'ecmwf_ifs025', 'gfs_seamless', 'meteofrance_seamless'];
+  async function fetchPoint(loc) {
+    const [omR, yrR, mxR] = await Promise.allSettled([fetchOpenMeteo(loc, POINT_MODELS, 3), fetchYr(loc), fetchMosmix(loc)]);
+    const series = {};
+    let offset = new Date().getTimezoneOffset() * -60, tz = null;
+    if (omR.status === 'fulfilled') { if (omR.value.offset != null) offset = omR.value.offset; tz = omR.value.tz; Object.assign(series, omR.value.series); }
+    if (yrR.status === 'fulfilled' && yrR.value.length) series.yr = yrR.value;
+    if (mxR.status === 'fulfilled' && mxR.value.length) series.mosmix = mxR.value;
+    if (!Object.keys(series).length) throw new Error('keine Wetterquelle erreichbar');
+    return { v: DATA_VERSION, fetched: Date.now(), offset, tz, series, alerts: [], nina: [], status: {} };
   }
 
   // ---------- Konsens ----------
@@ -553,7 +567,7 @@
   }
 
   root.WK = {
-    SOURCES, OM_MODELS, DEFAULT_SETTINGS, LABEL, DATA_VERSION, fetchAll, consensus, events, iconFor, dayName, dayKey,
+    SOURCES, OM_MODELS, DEFAULT_SETTINGS, LABEL, DATA_VERSION, fetchAll, fetchPoint, consensus, events, iconFor, dayName, dayKey,
     fmt, load, save, checkAndNotify, localHour,
   };
 })(typeof self !== 'undefined' ? self : this);

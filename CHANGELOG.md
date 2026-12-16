@@ -11,6 +11,15 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v29 – 16.12.2026 – ManagerLol4 (mit Claude)
+- **Karte antippen → Wetterkachel für genau diesen Punkt** (in allen Ansichten): Ortsname, Temperatur jetzt,
+  Wetterlage, Wind mit Richtung und Böen, Niederschlag und Regenrisiko; darunter seitlich wischbar die nächsten
+  48 Stunden (Temperatur, Regen in mm, Wind). Kachel oben über der Karte, Punkt wird markiert, × schließt.
+  Pegel, Talsperren und Messstationen behalten ihre eigenen Popups.
+- Technik: `docs/core.js` (`fetchPoint`: nur 4 Open-Meteo-Modelle für 3 Tage + yr.no + MOSMIX, schont das Tageslimit;
+  `fetchOpenMeteo` hat jetzt Parameter `days`), `docs/map.js` (`pointTile`, `ptHtml`, `ptShow`, Klick auf die Karte,
+  15 Min. Zwischenspeicher je ~1 km), `docs/index.html` (CSS `.pt-*`). Ortsname über Bright Sky.
+
 ## v28 – 15.12.2026 – ManagerLol4 (mit Claude)
 - Rentnermodus: **Einigkeit der Modelle als Farbpunkt** neben jedem Tag (grün = sicher, orange = ziemlich sicher,
   rot = unsicher) mit Legende darüber, gleiche Bedeutung wie die Punkte in der normalen Ansicht.

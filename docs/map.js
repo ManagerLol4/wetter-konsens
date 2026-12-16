@@ -114,7 +114,75 @@
     $('input[type=range]').oninput = e => { stop(); show(+e.target.value); };
     $('.jumps').onclick = e => { const b = e.target.closest('[data-i]'); if (b) { stop(); show(+b.dataset.i); } };
     map.on('moveend', () => { if (mode === 'temp' || mode === 'radar' || mode === 'wind') loadGrid(); });
+    // Karte antippen: Wetterkachel für diesen Punkt (nicht auf Pegeln/Talsperren/Stationen, die haben eigene Popups)
+    if (!copt.compact) map.on('click', e => {
+      if (map.queryRenderedFeatures(e.point).some(f => /^mx-/.test(f.layer.id))) return;
+      pointTile(e.lngLat);
+    });
     init.center = center;
+  }
+
+  // ---------- Wetterkachel für einen angetippten Punkt ----------
+  // feste Kachel oben über der Karte (ein Popup am Punkt würde am Handy aus dem Bild oder unter das Panel rutschen)
+  let ptPop = null, ptMarker = null;
+  const ptCache = {};
+  function ptShow(html) {
+    let card = el.querySelector('.pt-card');
+    if (!card) {
+      card = document.createElement('div'); card.className = 'pt-card'; el.appendChild(card);
+      card.addEventListener('click', e => { if (e.target.closest('.pt-x')) ptClose(); });
+    }
+    const mm = el.querySelector('.map-modes');
+    card.style.top = (mm ? mm.offsetTop + mm.offsetHeight + 8 : 12) + 'px';
+    card.innerHTML = '<button class="pt-x" aria-label="Schließen">×</button>' + html;
+  }
+  function ptClose() { const c = el.querySelector('.pt-card'); if (c) c.remove(); if (ptMarker) { ptMarker.remove(); ptMarker = null; } ptPop = null; }
+  const ptEsc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const PT_DIRS = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
+  const ptDir = d => PT_DIRS[Math.round(((d % 360) + 360) % 360 / 45) % 8];
+  const ptArrow = d => d == null ? '' : '<span class="pt-arr" style="transform:rotate(' + Math.round(d + 180) + 'deg)">↑</span>';
+  async function pointTile(ll) {
+    if (!window.WK || !WK.fetchPoint) return;
+    const lat = +ll.lat.toFixed(3), lon = +ll.lng.toFixed(3);
+    const pop = ptPop = {}, key = lat.toFixed(2) + ',' + lon.toFixed(2);
+    if (!ptMarker) { const m = document.createElement('div'); m.className = 'pt-mark'; ptMarker = new maplibregl.Marker({ element: m }); }
+    ptMarker.setLngLat([lon, lat]).addTo(map);
+    ptShow('<div class="pt"><div class="pt-h">Wetter an diesem Punkt</div><p class="pt-load">Frage Wettermodelle ab …</p></div>');
+    try {
+      let c = ptCache[key];
+      if (!c || Date.now() - c.at > 15 * 60e3) {
+        const [data, name] = await Promise.all([WK.fetchPoint({ lat, lon }), ptName(lat, lon)]);
+        c = ptCache[key] = { at: Date.now(), cons: WK.consensus(data), name };
+      }
+      if (pop === ptPop) ptShow(ptHtml(c.cons, c.name));
+    } catch (err) {
+      if (pop === ptPop) ptShow('<div class="pt"><div class="pt-h">Wetter an diesem Punkt</div><p class="pt-load">Gerade keine Wetterdaten erreichbar. Bitte später noch einmal antippen.</p></div>');
+    }
+  }
+  async function ptName(lat, lon) {
+    try { const r = await fetch('https://api.brightsky.dev/alerts?lat=' + lat + '&lon=' + lon).then(r => r.json()); if (r.location && r.location.name) return r.location.name; } catch (e) {}
+    return null;
+  }
+  function ptHtml(cons, name) {
+    const h = cons.now, f = WK.fmt, off = cons.offset;
+    if (!h) return '<div class="pt"><div class="pt-h">' + ptEsc(name || 'Wetter an diesem Punkt') + '</div><p class="pt-load">Für diesen Punkt gibt es keine Vorhersage.</p></div>';
+    const hh = ts => new Date((ts + off) * 1000).toISOString().slice(11, 13);
+    const rain = p => p && p.mean >= 0.05 ? f(p.mean, 1) + ' mm' : 'trocken';
+    let s = '<div class="pt"><div class="pt-h">' + ptEsc(name || 'Wetter an diesem Punkt') + '</div>' +
+      '<div class="pt-now">' + WK.iconFor(h.k, h.night) + '<div class="pt-t">' + f(h.T.mean) + '°</div><div class="pt-c">' + WK.LABEL[h.k] +
+      (h.A ? '<span>gefühlt ' + f(h.A.mean) + '°</span>' : '') + '</div></div>' +
+      '<div class="pt-facts">' +
+      '<div><span>Wind</span><b>' + (h.W ? f(h.W.mean) + ' km/h' + ptArrow(h.D) : '–') + '</b>' + (h.D != null ? '<small>aus ' + ptDir(h.D) + (h.G ? ', Böen ' + f(h.G.mean) : '') + '</small>' : h.G ? '<small>Böen ' + f(h.G.mean) + '</small>' : '') + '</div>' +
+      '<div><span>Niederschlag</span><b>' + rain(h.P) + '</b><small>' + h.pp + ' % Regenrisiko</small></div></div>';
+    const H = cons.hourly.slice(0, 49), d0 = WK.dayKey(H[0].ts, off);
+    s += '<div class="pt-hrs">' + H.map((p, i) => {
+      const t = hh(p.ts), dk = WK.dayKey(p.ts, off);
+      const lab = i === 0 ? 'Jetzt' : t === '00' ? WK.dayName(dk, d0).replace(/^./, x => x.toUpperCase()) : +t + ' Uhr';
+      return '<div class="pt-hr' + (t === '00' && i ? ' nd' : '') + '"><div class="l">' + lab + '</div>' + WK.iconFor(p.k, p.night) +
+        '<div class="v">' + f(p.T.mean) + '°</div><div class="r' + (p.P && p.P.mean >= 0.05 ? ' wet' : '') + '">' + (p.P && p.P.mean >= 0.05 ? f(p.P.mean, 1) + ' mm' : '–') + '</div>' +
+        '<div class="w">' + (p.W ? f(p.W.mean) : '–') + ptArrow(p.D) + '</div></div>';
+    }).join('') + '</div><div class="pt-key">Stunden: Temperatur, Regen in mm, Wind in km/h · Mittel aus ' + h.n + ' Quellen</div></div>';
+    return s;
   }
 
   // Grundkarte etwas kontrastreicher und auf Deutsch

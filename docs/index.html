@@ -291,6 +291,37 @@ nav.bottom .badge { position: absolute; top: 7px; left: calc(50% + 6px); backgro
 /* ---------- Bereich Umwelt (erweiterter Modus) ---------- */
 .envwrap .envcol > .sec:first-child { margin-top: 18px; }
 
+/* ---------- Karte: Wetterkachel für angetippten Punkt (Karte ist immer dunkel) ---------- */
+.pt-card { position: absolute; left: 10px; right: 10px; z-index: 5; max-width: 420px; background: #1a2027; color: #e6ebef; padding: 12px 12px 10px; border-radius: 14px; border: 1px solid #2c343d; box-shadow: 0 8px 28px rgba(0,0,0,.5); }
+.pt-x { position: absolute; top: 4px; right: 4px; width: 40px; height: 40px; font-size: 26px; line-height: 1; color: #8e9aa5; border-radius: 50%; }
+.pt-x:active { background: #222a32; }
+.pt-mark { width: 18px; height: 18px; border-radius: 50%; background: #6c9cff; border: 3px solid #fff; box-shadow: 0 0 0 4px rgba(108,156,255,.35); }
+.pt { font: 14px/1.35 var(--sans); }
+.pt-h { font-weight: 600; font-size: 15px; padding-right: 28px; }
+.pt-load { color: #8e9aa5; margin: 8px 0 2px; }
+.pt-now { display: flex; align-items: center; gap: 10px; margin: 6px 0 8px; }
+.pt-now > .wi { font-size: 40px; flex: none; }
+.pt-t { font: 600 44px/1 var(--cond); }
+.pt-c { font-size: 15px; font-weight: 500; display: flex; flex-direction: column; }
+.pt-c span { font-size: 12.5px; color: #8e9aa5; font-weight: 400; }
+.pt-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+.pt-facts > div { background: #222a32; border-radius: 8px; padding: 7px 9px; display: flex; flex-direction: column; }
+.pt-facts span { font-size: 12px; color: #8e9aa5; }
+.pt-facts b { font-size: 17px; font-weight: 600; }
+.pt-facts small { font-size: 12px; color: #8e9aa5; }
+.pt-arr { display: inline-block; margin-left: 4px; font-weight: 700; }
+.pt-hrs { display: flex; gap: 6px; overflow-x: auto; padding: 12px 0 6px; scroll-snap-type: x proximity; scrollbar-width: thin; }
+.pt-hr { flex: 0 0 58px; scroll-snap-align: start; text-align: center; background: #222a32; border-radius: 8px; padding: 6px 2px; display: flex; flex-direction: column; align-items: center; gap: 2px; position: relative; }
+.pt-hr.nd { box-shadow: inset 0 0 0 1px #6c9cff; }
+.pt-hr .l { font-size: 12px; color: #8e9aa5; white-space: nowrap; }
+.pt-hr.nd .l { color: #6c9cff; font-weight: 600; }
+.pt-hr > .wi { font-size: 24px; }
+.pt-hr .v { font-size: 16px; font-weight: 600; }
+.pt-hr .r { font-size: 12px; color: #8e9aa5; }
+.pt-hr .r.wet { color: #6c9cff; font-weight: 600; }
+.pt-hr .w { font-size: 12px; color: #c9d1d8; }
+.pt-key { font-size: 11.5px; color: #8e9aa5; margin-top: 2px; }
+
 /* ---------- Ansicht wählen (Einstellungen) ---------- */
 .mode3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
 .mode3 button { text-align: left; padding: 12px 12px 11px; border: 1.5px solid var(--rule); border-radius: 12px; background: var(--sheet); display: flex; flex-direction: column; gap: 3px; min-height: 76px; }
