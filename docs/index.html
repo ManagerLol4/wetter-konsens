@@ -287,6 +287,13 @@ nav.bottom .badge { position: absolute; top: 7px; left: calc(50% + 6px); backgro
 .maplibregl-ctrl-attrib-button { filter: invert(1); }
 
 .toast { position: fixed; left: 50%; bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--paper); padding: 10px 16px; border-radius: 8px; z-index: 2000; font-size: 15px; display: none; max-width: 90vw; }
+/* Fehleranzeige statt schwarzer Seite */
+#crash { position: fixed; left: 12px; right: 12px; top: calc(12px + env(safe-area-inset-top)); z-index: 3000; background: var(--sheet); color: var(--ink); border: 2px solid var(--severe); border-radius: 12px; padding: 16px; font-size: 16px; line-height: 1.4; max-width: 560px; margin: 0 auto; box-shadow: 0 8px 30px rgba(0,0,0,.35); }
+#crash[hidden] { display: none; }
+#crash b { display: block; font-size: 18px; margin-bottom: 6px; color: var(--severe); }
+#crash code { display: block; font-size: 12px; color: var(--muted); white-space: pre-wrap; word-break: break-word; max-height: 30vh; overflow: auto; margin: 8px 0 12px; }
+#crash button { font: inherit; font-size: 15px; padding: 10px 12px; margin: 4px 6px 0 0; border-radius: 8px; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); cursor: pointer; }
+#crash button.main { background: var(--rain); color: #fff; border-color: var(--rain); }
 
 /* ---------- Bereich Umwelt (erweiterter Modus) ---------- */
 .envwrap .envcol > .sec:first-child { margin-top: 18px; }
@@ -456,7 +463,53 @@ body.big .row .sub { font-size: 15px; }
   <button data-view="settings"><svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10 M18 7h2 M4 17h2 M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Mehr</button>
 </nav>
 <div class="toast" id="toast"></div>
+<div id="crash" hidden role="alert"></div>
 
+<script>
+/* Fehleranzeige: unabhängig von app.js, damit sie auch dann erscheint, wenn die App gar nicht startet */
+(function () {
+  var wait = function (p, ms) { return Promise.race([p, new Promise(function (r) { setTimeout(r, ms); })]); };
+  function clean(full) {
+    var jobs = [];
+    if (window.caches) jobs.push(caches.keys().then(function (keys) {
+      return Promise.all(keys.map(function (k) {
+        if (full || k.indexOf('wk-shell-') === 0) return caches.delete(k);
+        // nur gespeicherte Wetterdaten verwerfen, Orte und Einstellungen bleiben
+        if (k === 'wk-state') return caches.open(k).then(function (c) { return c.keys().then(function (rs) {
+          return Promise.all(rs.filter(function (r) { return r.url.indexOf('/__state/data_') >= 0; }).map(function (r) { return c.delete(r); }));
+        }); });
+      }));
+    }));
+    if (navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }));
+    wait(Promise.all(jobs).catch(function () {}), 5000).then(function () { location.reload(); });
+  }
+  window.WKCrash = function (msg, detail) {
+    var el = document.getElementById('crash');
+    if (!el || !el.hidden) return;
+    el.innerHTML = '<b>Da ist etwas schiefgegangen</b>' + msg +
+      (detail ? '<code></code>' : '') +
+      '<button class="main" data-c="soft">Wetterdaten neu laden</button><button data-c="reload">Seite neu laden</button>' +
+      '<button data-c="full">Alles zurücksetzen</button><button data-c="close">Schließen</button>';
+    if (detail) el.querySelector('code').textContent = String(detail).slice(0, 1500);
+    el.onclick = function (e) {
+      var c = e.target.getAttribute('data-c');
+      if (c === 'soft') { e.target.textContent = 'Lädt …'; clean(false); }
+      else if (c === 'reload') location.reload();
+      else if (c === 'full' && confirm('Alle Orte und Einstellungen dieser App werden gelöscht. Fortfahren?')) clean(true);
+      else if (c === 'close') el.hidden = true;
+    };
+    el.hidden = false;
+  };
+  // Fehler beim Start abfangen (später fängt app.js seine Fehler selbst ab)
+  window.addEventListener('error', function (e) {
+    if (window.__wkStarted || !e.message) return;
+    WKCrash('Die App konnte nicht starten.', e.message + (e.filename ? '\n' + e.filename.split('/').pop() + ':' + e.lineno : ''));
+  });
+  setTimeout(function () {
+    if (!window.__wkStarted) WKCrash('Die App ist beim Start hängen geblieben. Meist hilft „Wetterdaten neu laden“.', 'Start nach 12 s nicht abgeschlossen' + (window.__wkStep ? ' (Schritt: ' + window.__wkStep + ')' : ''));
+  }, 12000);
+})();
+</script>
 <script src="core.js"></script>
 <script src="obs.js"></script>
 <script src="extras.js"></script>

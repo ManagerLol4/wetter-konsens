@@ -11,6 +11,16 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v30 – 17.12.2026 – ManagerLol4 (mit Claude)
+- **Keine schwarze Seite mehr**: Hing die App beim Start oder stürzte beim Zeichnen ab, blieb nur das Menü unten
+  sichtbar und reagierte nicht. Jetzt ist das Menü sofort bedienbar, und bei einem Fehler erscheint ein Kasten mit
+  der Fehlermeldung und den Knöpfen **Wetterdaten neu laden** (Orte und Einstellungen bleiben), Seite neu laden,
+  Alles zurücksetzen.
+- Technik: `docs/index.html` (`#crash`, `WKCrash` als Inline-Skript vor `core.js`, Wächter nach 12 s über
+  `__wkStarted`/`__wkStep`), `docs/app.js` (`init`: `bind()` zuerst, Service-Worker-Registrierung nicht mehr
+  abgewartet, gespeicherte Daten geprüft und parallel gelesen; `rerender` und `badge` mit try/catch),
+  `docs/core.js` (`load` mit 4-s-Zeitlimit, falls der Browser-Speicher hängt).
+
 ## v29 – 16.12.2026 – ManagerLol4 (mit Claude)
 - **Karte antippen → Wetterkachel für genau diesen Punkt** (in allen Ansichten): Ortsname, Temperatur jetzt,
   Wetterlage, Wind mit Richtung und Böen, Niederschlag und Regenrisiko; darunter seitlich wischbar die nächsten

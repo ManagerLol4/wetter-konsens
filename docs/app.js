@@ -39,30 +39,46 @@
   const applyBig = () => document.body.classList.toggle('big', !!S.settings.big);
 
   // ---------- Start ----------
+  // Start: Menü sofort bedienbar machen, nichts Langsames abwarten (sonst schwarze Seite ohne Reaktion)
+  const step = s => { window.__wkStep = s; };
   async function init() {
+    step('Menü');
+    bind();
     if ('serviceWorker' in navigator) {
       // Neue App-Version: einmal automatisch neu laden
       const hadSw = !!navigator.serviceWorker.controller;
       let reloaded = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSw && !reloaded) { reloaded = true; location.reload(); } });
-      try { swReg = await navigator.serviceWorker.register('sw.js'); swReg.update(); } catch (e) { console.warn('SW', e); }
+      // nicht abwarten: hängt die Registrierung, startet die App trotzdem
+      navigator.serviceWorker.register('sw.js').then(r => {
+        swReg = r; r.update().catch(() => {});
+        if ('Notification' in window && Notification.permission === 'granted') enableBackground();
+      }).catch(e => console.warn('SW', e));
       // auch beim Zurückholen aus dem Hintergrund nach Updates schauen (Handy-Apps werden selten ganz geschlossen)
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && swReg) swReg.update().catch(() => {}); });
     }
+    step('gespeicherte Orte und Einstellungen lesen');
     S.locs = await WK.load('locations', []);
-    S.settings = Object.assign({}, WK.DEFAULT_SETTINGS, await WK.load('settings', {}));
+    if (!Array.isArray(S.locs)) S.locs = [];
+    S.locs = S.locs.filter(l => l && l.id && isFinite(l.lat) && isFinite(l.lon));
+    const st = await WK.load('settings', {});
+    S.settings = Object.assign({}, WK.DEFAULT_SETTINGS, st && typeof st === 'object' ? st : {});
     S.active = await WK.load('active', S.locs[0] && S.locs[0].id);
-    for (const l of S.locs) S.data[l.id] = await WK.load('data_' + l.id, null);
+    step('gespeicherte Wetterdaten lesen');
+    await Promise.all(S.locs.map(async l => {
+      const d = await WK.load('data_' + l.id, null);
+      S.data[l.id] = d && typeof d === 'object' && d.series ? d : null;
+    }));
     const q = new URLSearchParams(location.search);
     if (q.get('loc')) S.active = q.get('loc');
     if (!S.locs.find(l => l.id === S.active)) S.active = S.locs[0] && S.locs[0].id;
-    bind();
+    step('Anzeige');
     applyBig();
     extendedNav();
     go(S.locs.length ? (q.get('view') || 'weather') : 'places');
-    await updateGps();
-    refreshAll(false);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) updateGps().then(() => refreshAll(false)); });
+    window.__wkStarted = true;
+    updateGps().catch(e => console.warn('GPS', e)).then(() => refreshAll(false));
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) updateGps().catch(() => {}).then(() => refreshAll(false)); });
   }
 
   async function updateGps() {
@@ -118,12 +134,17 @@
     if (v !== 'map') window.scrollTo(0, 0);
   }
   function rerender() {
-    badge();
-    if (S.view === 'weather') renderWeather();
-    else if (S.view === 'alerts') renderAlerts();
-    else if (S.view === 'places') renderPlaces();
-    else if (S.view === 'settings' && !$('#view-settings').innerHTML) renderSettings();
-    else if (S.view === 'env') renderEnv();
+    try { badge(); } catch (e) { console.error('badge', e); }
+    try {
+      if (S.view === 'weather') renderWeather();
+      else if (S.view === 'alerts') renderAlerts();
+      else if (S.view === 'places') renderPlaces();
+      else if (S.view === 'settings' && !$('#view-settings').innerHTML) renderSettings();
+      else if (S.view === 'env') renderEnv();
+    } catch (e) {
+      console.error(e);
+      if (window.WKCrash) WKCrash('Diese Seite konnte nicht angezeigt werden. Die anderen Reiter unten funktionieren weiter.', e && (e.stack || e.message));
+    }
   }
 
   // ---------- Karte ----------
@@ -761,5 +782,8 @@
     if ('Notification' in window && Notification.permission === 'granted') enableBackground();
   }
 
-  init();
+  init().catch(e => {
+    console.error(e);
+    if (window.WKCrash) WKCrash('Die App konnte nicht starten.', e && (e.stack || e.message));
+  });
 })();

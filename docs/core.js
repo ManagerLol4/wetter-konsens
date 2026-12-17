@@ -526,10 +526,14 @@
   const STORE = 'wk-state';
   async function load(key, fallback) {
     try {
-      const c = await caches.open(STORE);
-      const r = await c.match('/__state/' + key);
-      return r ? await r.json() : fallback;
-    } catch (e) { return fallback; }
+      // Zeitlimit: hängt der Speicher des Browsers (kommt auf Handys vor), startet die App trotzdem
+      const read = (async () => {
+        const c = await caches.open(STORE);
+        const r = await c.match('/__state/' + key);
+        return r ? await r.json() : fallback;
+      })();
+      return await Promise.race([read, new Promise((_, rej) => setTimeout(() => rej(new Error('Zeitlimit')), 4000))]);
+    } catch (e) { console.warn('load ' + key, e); return fallback; }
   }
   async function save(key, value) {
     const c = await caches.open(STORE);
