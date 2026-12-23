@@ -206,9 +206,25 @@
     const cons = WK.consensus(data);
     const evs = WK.events({ ...loc, name: locName(loc) }, data, cons, S.settings);
     if (S.settings.big) { v.innerHTML = bigHtml(loc, data, cons, evs); return; }
-    v.innerHTML = '<div class="wx">' + heroHtml(loc, data, cons) + '<div class="wrap">' + warnStrip(evs) + hoursHtml(cons) + extra('dryHtml', cons) + todayHtml(cons) + obsHtml(loc, cons) + extra('sunHtml', cons, { ...loc, name: locName(loc) }) + daysHtml(cons) +
-      (has('models') ? extra('favHtml', cons, WK.SOURCES, S.settings.favorites || []) + extra('spaghettiHtml', cons, WK.SOURCES, S.settings.favorites || []) + sourcesHtml(data) : '') +
+    // Oben immer sichtbar: Lage jetzt, Warnungen, Stunden, 14 Tage. Darunter alles Weitere als aufklappbare Zeilen.
+    const d0 = cons.daily[0];
+    const more = fold('today', 'Heute im Detail', d0 ? 'Einigkeit ' + d0.agree + ', Regenrisiko ' + d0.pp + ' %' : '', todayHtml(cons)) +
+      fold('dry', 'Trockene Zeiten', null, extra('dryHtml', cons)) +
+      fold('obs', 'Gemessen', null, obsHtml(loc, cons)) +
+      fold('sun', 'Sonne und Mond', 'Auf- und Untergang, Tageslänge, Mond', extra('sunHtml', cons, { ...loc, name: locName(loc) })) +
+      (has('models') ? fold('models', 'Modellvergleich', 'Lieblingsmodelle, alle Modelle, Quellen',
+        extra('favHtml', cons, WK.SOURCES, S.settings.favorites || []) + extra('spaghettiHtml', cons, WK.SOURCES, S.settings.favorites || []) + sourcesHtml(data)) : '');
+    v.innerHTML = '<div class="wx">' + heroHtml(loc, data, cons) + '<div class="wrap">' + warnStrip(evs) + hoursHtml(cons) + daysHtml(cons) +
+      (more ? '<div class="folds"><h2 class="folds-h">Mehr zum Wetter</h2>' + more + '</div>' : '') +
       '</div></div><div class="foot">Daten von <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0), <a href="https://api.met.no" target="_blank" rel="noopener">MET Norway</a> und dem DWD über <a href="https://brightsky.dev" target="_blank" rel="noopener">Bright Sky</a></div>';
+  }
+
+  // Aufklappbare Zeile; offen/zu wird gemerkt (S.settings.open). hint null = Untertitel aus dem Abschnittskopf übernehmen
+  function fold(id, title, hint, html) {
+    if (!html) return '';
+    if (hint == null) { const m = html.match(/<div class="sec-h"><h2>[^<]*<\/h2><span>([^<]*)<\/span>/); hint = m ? m[1] : ''; }
+    const open = !!(S.settings.open || {})[id];
+    return '<details class="fold" data-fold="' + id + '"' + (open ? ' open' : '') + '><summary><b>' + esc(title) + '</b>' + (hint ? '<span>' + esc(hint) + '</span>' : '') + '</summary><div class="fold-b">' + html + '</div></details>';
   }
 
   // Gemessene Werte (DWD-Station, private Stationen): nachladen und dann die Seite neu zeichnen
@@ -659,6 +675,13 @@
   // ---------- Ereignisse ----------
   function bind() {
     document.querySelector('nav.bottom').onclick = e => { const b = e.target.closest('[data-view]'); if (b) go(b.dataset.view); };
+    // aufklappbare Zeilen der Startseite: offen/zu merken (toggle bubbelt nicht, daher Capture)
+    $('#view-weather').addEventListener('toggle', e => {
+      const f = e.target.dataset && e.target.dataset.fold; if (!f) return;
+      if (!!(S.settings.open || {})[f] === e.target.open) return;
+      S.settings.open = { ...(S.settings.open || {}), [f]: e.target.open };
+      WK.save('settings', S.settings);
+    }, true);
     $('#view-weather').onclick = e => {
       if (e.target.closest('#btnRefresh')) { const l = S.locs.find(x => x.id === S.active); if (l) refresh(l).then(notifyCheck); return; }
       if (e.target.closest('[data-go]')) { go(e.target.closest('[data-go]').dataset.go); return; }

@@ -11,6 +11,14 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v31 – 23.12.2026 – ManagerLol4 (mit Claude)
+- **Startseite aufgeräumt** (Normal und Erweitert, im Erweiterten etwa halb so lang): Oben direkt sichtbar bleiben
+  Lage jetzt mit Verlauf, Warnungen, Stündlich und 14 Tage. Darunter **„Mehr zum Wetter“** mit aufklappbaren Zeilen:
+  Heute im Detail, Trockene Zeiten, Gemessen, Sonne und Mond und (mit Modellvergleich) Lieblingsmodelle, alle Modelle
+  und Quellen. Jede Zeile zeigt eine kurze Vorschau; ob sie offen oder zu ist, wird gemerkt. Es fällt nichts weg.
+- Technik: `docs/app.js` (`renderWeather` neue Reihenfolge, `fold()`, `S.settings.open`, `toggle`-Listener mit Capture in `bind`),
+  `docs/index.html` (CSS `.folds`, `.fold`, `.fold-b`).
+
 ## v30 – 17.12.2026 – ManagerLol4 (mit Claude)
 - **Keine schwarze Seite mehr**: Hing die App beim Start oder stürzte beim Zeichnen ab, blieb nur das Menü unten
   sichtbar und reagierte nicht. Jetzt ist das Menü sofort bedienbar, und bei einem Fehler erscheint ein Kasten mit
