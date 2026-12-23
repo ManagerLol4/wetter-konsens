@@ -115,6 +115,11 @@ nav.bottom .badge { position: absolute; top: 7px; left: calc(50% + 6px); backgro
   background: var(--warn-bg); border-left: 3px solid var(--warn); border-radius: 2px 8px 8px 2px; }
 .wchip.severe { background: var(--severe-bg); border-color: var(--severe); }
 .wchip.info { background: var(--info-bg); border-color: var(--rain); }
+/* × zum Ausblenden einer Warnung */
+.wrow { position: relative; }
+.wrow .wchip { width: 100%; padding-right: 50px; }
+.whide { position: absolute; top: 0; right: 0; width: 46px; height: 100%; max-height: 46px; display: flex; align-items: center; justify-content: center; background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; }
+.wshow { background: none; border: 0; padding: 6px 0; font: inherit; color: var(--rain); text-decoration: underline; cursor: pointer; }
 .wchip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .hours { display: flex; overflow-x: auto; scrollbar-width: none; margin: 0 -18px; padding: 0 12px; scroll-snap-type: x proximity; }
@@ -370,7 +375,9 @@ body.big .row .sub { font-size: 15px; }
 .bg-cond { font-size: 26px; font-weight: 600; margin-top: 4px; }
 .bg-say { font-size: 23px; line-height: 1.35; margin: 14px 0 18px; font-weight: 500; }
 .bg-warn { border-radius: 14px; padding: 14px 16px; margin: 0 0 12px; display: flex; flex-direction: column; gap: 4px; font-size: 18px; background: var(--warn-bg); border-left: 6px solid var(--warn); }
-.bg-warn b { font-size: 21px; }
+.bg-warn { position: relative; }
+.bg-warn b { font-size: 21px; padding-right: 40px; }
+.bg-warn .whide { width: 52px; max-height: 52px; }
 .bg-warn.severe { background: var(--severe-bg); border-left-color: var(--severe); }
 .bg-h { font: 600 26px/1.2 var(--cond); margin: 26px 0 10px; }
 .bg-hint { font-size: 16px; margin: -4px 0 10px; opacity: .75; }

@@ -4,7 +4,7 @@
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmt = WK.fmt;
-  const S = { locs: [], settings: {}, active: null, data: {}, openDay: null, loading: {}, view: 'weather', obs: {} };
+  const S = { locs: [], settings: {}, active: null, data: {}, openDay: null, loading: {}, view: 'weather', obs: {}, hidden: {} };
   let swReg = null, mapReady = false;
 
   // Temperaturskala wie auf Wetterkarten: kalt violett/blau, mild grün, warm gelb/orange, heiß rot
@@ -64,6 +64,8 @@
     const st = await WK.load('settings', {});
     S.settings = Object.assign({}, WK.DEFAULT_SETTINGS, st && typeof st === 'object' ? st : {});
     S.active = await WK.load('active', S.locs[0] && S.locs[0].id);
+    const hid = await WK.load('hiddenWarn', {});
+    S.hidden = hid && typeof hid === 'object' ? hid : {};
     step('gespeicherte Wetterdaten lesen');
     await Promise.all(S.locs.map(async l => {
       const d = await WK.load('data_' + l.id, null);
@@ -189,6 +191,16 @@
     if (!d) return [];
     return WK.events({ ...loc, name: locName(loc) }, d, WK.consensus(d), S.settings);
   }
+  // Mit × ausgeblendete Warnungen: nur auf der Startseite weg, unter „Warnungen“ bleiben sie stehen.
+  // Gemerkt wird die Stufe: wird dieselbe Warnung später schlimmer, erscheint sie wieder.
+  const LV = { info: 1, warn: 2, severe: 3 };
+  const isHidden = e => !!S.hidden[e.key] && S.hidden[e.key].lv >= LV[e.level];
+  function setHidden(key, level) {
+    if (level) S.hidden[key] = { lv: LV[level] || 1, at: Date.now() }; else delete S.hidden[key];
+    for (const k of Object.keys(S.hidden)) if (Date.now() - S.hidden[k].at > 30 * 864e5) delete S.hidden[k];
+    WK.save('hiddenWarn', S.hidden).catch(e => console.warn('hiddenWarn', e));
+  }
+  const hideBtn = e => '<button class="whide" data-hide="' + esc(e.key) + '" data-lv="' + e.level + '" aria-label="Warnung ausblenden: ' + esc(evTitle(e)) + '">' + CLOSE + '</button>';
   function badge() {
     const n = S.locs.reduce((a, l) => a + curEvents(l).filter(e => e.level !== 'info').length, 0);
     const b = $('#alertBadge'); b.hidden = !n; b.textContent = n;
@@ -204,7 +216,7 @@
       return;
     }
     const cons = WK.consensus(data);
-    const evs = WK.events({ ...loc, name: locName(loc) }, data, cons, S.settings);
+    const evs = WK.events({ ...loc, name: locName(loc) }, data, cons, S.settings).filter(e => !isHidden(e));
     if (S.settings.big) { v.innerHTML = bigHtml(loc, data, cons, evs); return; }
     // Oben immer sichtbar: Lage jetzt, Warnungen, Stunden, 14 Tage. Darunter alles Weitere als aufklappbare Zeilen.
     const d0 = cons.daily[0];
@@ -284,7 +296,7 @@
     s += '<p class="bg-say">' + (today ? 'Heute ' + fmt(today.Tn.mean) + ' bis ' + fmt(today.Tx.mean) + ' Grad. ' : '') + esc(rainLine(cons, data, true)) + '</p>';
     // Warnungen ausgeschrieben statt als Chips
     const w = evs.filter(e => e.level !== 'info');
-    if (w.length) s += w.map(e => '<div class="bg-warn ' + e.level + '"><b>' + esc(evTitle(e)) + '</b><span>' + esc(e.body) + '</span></div>').join('');
+    if (w.length) s += w.map(e => '<div class="bg-warn ' + e.level + '">' + hideBtn(e) + '<b>' + esc(evTitle(e)) + '</b><span>' + esc(e.body) + '</span></div>').join('');
     // Stunden als seitlich scrollbare Kacheln (Tageswechsel mit Tagesnamen)
     const H = cons.hourly;
     const tiles = (list, first) => '<div class="bg-hours">' + list.map((p, j) => {
@@ -351,7 +363,7 @@
     if (!evs.length) return '';
     const order = { severe: 0, warn: 1, info: 2 };
     return '<div class="warn-strip">' + evs.sort((a, b) => order[a.level] - order[b.level]).map(e =>
-      '<button class="wchip ' + e.level + '" data-go="alerts"><span>' + esc(evTitle(e)) + '</span></button>').join('') + '</div>';
+      '<div class="wrow"><button class="wchip ' + e.level + '" data-go="alerts"><span>' + esc(evTitle(e)) + '</span></button>' + hideBtn(e) + '</div>').join('') + '</div>';
   }
 
   function hoursHtml(cons) {
@@ -564,7 +576,8 @@
       if (!evs.length) continue;
       any = true;
       h += '<h2 class="grp">' + esc(locName(l)) + '</h2>';
-      h += evs.map(e => '<div class="alert ' + e.level + '"><span class="src">' + e.source + '</span><div class="t">' + esc(evTitle(e)) + '</div><div class="b">' + esc(e.body) + '</div></div>').join('');
+      h += evs.map(e => '<div class="alert ' + e.level + '"><span class="src">' + e.source + '</span><div class="t">' + esc(evTitle(e)) + '</div><div class="b">' + esc(e.body) + '</div>' +
+        (isHidden(e) ? '<div class="where">Auf der Startseite ausgeblendet. <button class="wshow" data-show="' + esc(e.key) + '">Wieder anzeigen</button></div>' : '') + '</div>').join('');
     }
     if (!any) h += '<div class="empty" style="padding:40px 0"><b>Keine Warnungen</b>Für deine Orte liegt gerade nichts vor. Neue Warnungen erscheinen hier und als Benachrichtigung.</div>';
     $('#view-alerts').innerHTML = h + '</div>';
@@ -682,7 +695,13 @@
       S.settings.open = { ...(S.settings.open || {}), [f]: e.target.open };
       WK.save('settings', S.settings);
     }, true);
+    $('#view-alerts').onclick = e => {
+      const b = e.target.closest('[data-show]');
+      if (b) { setHidden(b.dataset.show, null); renderAlerts(); }
+    };
     $('#view-weather').onclick = e => {
+      const hb = e.target.closest('[data-hide]');
+      if (hb) { setHidden(hb.dataset.hide, hb.dataset.lv); keepScroll(renderWeather); return; }
       if (e.target.closest('#btnRefresh')) { const l = S.locs.find(x => x.id === S.active); if (l) refresh(l).then(notifyCheck); return; }
       if (e.target.closest('[data-go]')) { go(e.target.closest('[data-go]').dataset.go); return; }
       // Rentnermodus: Tag auf-/zuklappen

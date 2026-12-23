@@ -11,6 +11,13 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v32 – 23.12.2026 – ManagerLol4 (mit Claude)
+- **Warnungen auf der Startseite mit × ausblenden** (Normal, Erweitert und Rentnermodus). Bleibt auch nach dem Neustart weg.
+  Unter „Warnungen“ steht sie weiter, dort mit „Wieder anzeigen“. Neue Warnungen, vom DWD neu herausgegebene Fassungen
+  und solche, die auf eine höhere Stufe steigen, erscheinen wieder. Benachrichtigungen und die Zahl im Menü bleiben gleich.
+- Technik: `docs/app.js` (`S.hidden`, gespeichert als `hiddenWarn`: Schlüssel, Stufe, Zeit; `isHidden`, `setHidden`, `hideBtn`,
+  Aufräumen nach 30 Tagen), `docs/index.html` (CSS `.wrow`, `.whide`, `.wshow`).
+
 ## v31 – 23.12.2026 – ManagerLol4 (mit Claude)
 - **Startseite aufgeräumt** (Normal und Erweitert, im Erweiterten etwa halb so lang): Oben direkt sichtbar bleiben
   Lage jetzt mit Verlauf, Warnungen, Stündlich und 14 Tage. Darunter **„Mehr zum Wetter“** mit aufklappbaren Zeilen:
