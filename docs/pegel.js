@@ -1,8 +1,8 @@
 /* Wetter-Konsens – Gemeinsames für Pegel in Liste (water.js) und Karte (mapx.js, map.js):
    Gewässerarten, Filter (wird gemerkt) und Pegel der Länder an Bächen und Flüssen:
    - bundesweit Hochwasserlage vom Länderübergreifenden Hochwasserportal (LHP, CC BY 4.0), ohne Zentimeterwerte
-   - NRW zusätzlich mit Messwerten und deutlich mehr Bächen, falls data/pegel-nrw.json vorhanden ist (scripts/pegel.mjs;
-     das Landesnetz NRW sperrt die GitHub-Server, das Skript muss daher von einem Anschluss in Deutschland laufen) */
+   - NRW zusätzlich mit Messwerten und deutlich mehr Bächen, aus dem Zweig „pegel-daten“ dieses Repos. Den füllt
+     alle 15 Min. Home Assistant (homeassistant/wk_pegel.py), weil das Landesnetz NRW die GitHub-Server sperrt */
 (function () {
   'use strict';
   const KINDS = [['bach', 'Bäche'], ['fluss', 'Flüsse'], ['wsv', 'Bundeswasserstraßen']];
@@ -18,11 +18,14 @@
     window.dispatchEvent(new Event('wk-pegel'));
   }
 
+  // am PC (localhost) die Dateien aus docs/data/, falls dort welche liegen (wk_pegel.py --lokal)
+  const SRC = 'https://raw.githubusercontent.com/ManagerLol4/wetter-konsens/pegel-daten/';
+  const grab = u => fetch(u + '?t=' + Math.floor(Date.now() / TTL)).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
   const cache = {};
   function json(file) {
     const c = cache[file];
     if (c && Date.now() - c.t < TTL) return c.p;
-    const p = fetch('data/' + file + '?t=' + Math.floor(Date.now() / TTL)).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+    const p = location.hostname === 'localhost' ? grab('data/' + file).catch(() => grab(SRC + file)) : grab(SRC + file);
     cache[file] = { t: Date.now(), p };
     p.catch(() => { delete cache[file]; });
     return p;

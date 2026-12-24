@@ -619,6 +619,23 @@
   }
 
   // ---------- Einstellungen ----------
+  // Kurzinfo in der zugeklappten Zeile, damit man den Stand sieht, ohne aufzuklappen
+  const DWD_MIN = [['minor', 'Gelb (Wetterwarnung)'], ['moderate', 'Orange (markant)'], ['severe', 'Rot (Unwetter)'], ['extreme', 'Violett (extrem)']];
+  function setHint(id) {
+    const st = S.settings, perm = 'Notification' in window ? Notification.permission : 'unsupported';
+    if (id === 'set_feat') { const a = FEATS.filter(f => (st.feat || {})[f[0]]).map(f => f[1]); return a.length ? 'An: ' + a.join(', ') : 'keine eingeschaltet'; }
+    if (id === 'set_push') {
+      if (perm !== 'granted') return perm === 'default' ? 'noch nicht erlaubt' : perm === 'denied' ? 'in Android blockiert' : 'nicht unterstützt';
+      if (!st.notify) return 'ausgeschaltet';
+      const a = [st.dwd && 'DWD ab ' + (DWD_MIN.find(o => o[0] === st.dwdMin) || DWD_MIN[0])[1].split(' ')[0], st.nina && 'NINA', st.rainSoon && 'Regen', st.snow && 'Schnee'].filter(Boolean);
+      return a.length ? 'An: ' + a.join(', ') : 'nichts ausgewählt';
+    }
+    if (id === 'set_limits') return 'Frost ' + String(st.frost).replace('-', '−') + ' °C, Hitze ' + st.heat + ' °C, Sturm ' + st.gust + ' km/h, Regen ' + st.rainDay + ' mm';
+    if (id === 'set_map') return st.mapEuOnly ? 'Prognose nur aus ICON-EU' : 'Prognose aus 6 Modellen';
+    if (id === 'set_src') { const off = new Set(st.disabled || []); return WK.SOURCES.filter(s => !off.has(s.id)).length + ' von ' + WK.SOURCES.length + ' eingeschaltet'; }
+    return '';
+  }
+  const setFold = (id, title, html, hint) => fold(id, title, hint || setHint(id), html);
   function renderSettings() {
     const st = S.settings;
     const perm = 'Notification' in window ? Notification.permission : 'unsupported';
@@ -630,37 +647,36 @@
     const md = modeOf(st);
     h += '<h2 class="grp">Ansicht</h2><div class="mode3" role="radiogroup" aria-label="Ansicht">' + MODES3.map(m => '<button type="button" role="radio" data-mode3="' + m[0] + '" aria-checked="' + (md === m[0]) + '"' + (md === m[0] ? ' class="on"' : '') + '><b>' + m[1] + '</b><span>' + m[2] + '</span></button>').join('') + '</div>';
     if (md === 'extended') h += '<p class="grp-note">Alle Zusatzfunktionen sind eingeschaltet: ' + FEATS.map(f => f[1]).join(', ') + '.</p>';
-    else if (md === 'normal') h += '<h2 class="grp">Zusatzfunktionen</h2><div class="set">' + FEATS.map(f => sw('feat_' + f[0], (st.feat || {})[f[0]], f[1], f[2])).join('') + '</div>';
-    h += '<h2 class="grp">Benachrichtigungen</h2><div class="set">';
-    h += '<div class="row"><label>Push-Nachrichten<span class="sub">' + permTxt + '</span></label>' + (perm === 'granted' ? '<button class="btn sec" id="btnTest">Test</button>' : perm === 'default' ? '<button class="btn" id="btnPerm">Erlauben</button>' : '') + '</div>';
-    h += sw('notify', st.notify, 'Hinweise senden', 'beim Öffnen und – als installierte App – regelmäßig im Hintergrund');
-    h += sw('dwd', st.dwd, 'Amtliche DWD-Warnungen', 'für Orte in Deutschland');
-    h += sw('nina', st.nina, 'NINA-Warnungen', 'Bevölkerungsschutz: MoWaS, KATWARN, BIWAPP, Hochwasser, Polizei');
-    if (md !== 'big') h += '<div class="row"><label for="s_dwdMin">DWD ab Stufe</label><select id="s_dwdMin" data-set="dwdMin">' + [['minor', 'Gelb (Wetterwarnung)'], ['moderate', 'Orange (markant)'], ['severe', 'Rot (Unwetter)'], ['extreme', 'Violett (extrem)']].map(o => '<option value="' + o[0] + '"' + (st.dwdMin === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div>';
-    h += sw('rainSoon', st.rainSoon, 'Regen in Kürze', 'wenn die Modelle in 1–3 Std. Regen erwarten');
-    h += sw('snow', st.snow, 'Schnee') + '</div>';
+    h += '<div class="folds setfolds">';
+    if (md === 'normal') h += setFold('set_feat', 'Zusatzfunktionen', '<div class="set">' + FEATS.map(f => sw('feat_' + f[0], (st.feat || {})[f[0]], f[1], f[2])).join('') + '</div>');
+    let p = '<div class="set">';
+    p += '<div class="row"><label>Push-Nachrichten<span class="sub">' + permTxt + '</span></label>' + (perm === 'granted' ? '<button class="btn sec" id="btnTest">Test</button>' : perm === 'default' ? '<button class="btn" id="btnPerm">Erlauben</button>' : '') + '</div>';
+    p += sw('notify', st.notify, 'Hinweise senden', 'beim Öffnen und – als installierte App – regelmäßig im Hintergrund');
+    p += sw('dwd', st.dwd, 'Amtliche DWD-Warnungen', 'für Orte in Deutschland');
+    p += sw('nina', st.nina, 'NINA-Warnungen', 'Bevölkerungsschutz: MoWaS, KATWARN, BIWAPP, Hochwasser, Polizei');
+    if (md !== 'big') p += '<div class="row"><label for="s_dwdMin">DWD ab Stufe</label><select id="s_dwdMin" data-set="dwdMin">' + DWD_MIN.map(o => '<option value="' + o[0] + '"' + (st.dwdMin === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div>';
+    p += sw('rainSoon', st.rainSoon, 'Regen in Kürze', 'wenn die Modelle in 1–3 Std. Regen erwarten');
+    p += sw('snow', st.snow, 'Schnee') + '</div>';
+    // Rentnermodus: es gibt nur diesen einen Abschnitt, daher offen lassen
+    h += md === 'big' ? '<h2 class="grp">Benachrichtigungen</h2>' + p : setFold('set_push', 'Benachrichtigungen', p);
     if (has('tune')) h += tuneHtml(st, sw, nu);
-    h += '<p class="muted" id="bgInfo" style="margin:14px 4px"></p></div>';
+    h += '</div><p class="muted" id="bgInfo" style="margin:14px 4px"></p></div>';
     $('#view-settings').innerHTML = h;
     bgStatus();
   }
   // Feineinstellungen (Zusatzfunktion „tune“): Schwellen, Karte, Wetterquellen, Kachelmannwetter
   function tuneHtml(st, sw, nu) {
-    let h = '<h2 class="grp">Schwellen</h2><div class="set">';
-    h += nu('frost', 'Frost ab Tiefstwert ≤', '°C') + nu('heat', 'Hitze ab Höchstwert ≥', '°C') + nu('gust', 'Sturmböen ab', 'km/h') + nu('rainDay', 'Starkregen ab', 'mm/Tag') + nu('thunderShare', 'Gewitter, wenn ≥', '% Modelle') + nu('lookaheadDays', 'Vorausschau', 'Tage') + '</div>';
-    h += '<h2 class="grp">Karte</h2><div class="set">';
-    h += sw('mapEuOnly', st.mapEuOnly, 'Prognose nur aus ICON-EU', 'Regenradar ab ca. +2 Std.: einheitliche, kräftige Flächen. Aus = Abstufung und Blässe nach Einigkeit der 6 Modelle') + '</div>';
-    h += '<h2 class="grp">Wetterquellen (' + WK.SOURCES.length + ')</h2>';
-    h += '<p class="grp-note">Gilt für die Wetter-Ansicht deiner Orte. Die Karte nutzt immer dieselben 6 Modelle.' + (has('models') ? ' Mit dem Stern merkst du dir Lieblingsmodelle, die Wetterseite vergleicht sie dann mit dem Durchschnitt.' : '') + '</p><div class="set" style="margin-top:8px">';
-    h += WK.SOURCES.map(s => sw('src_' + s.id, !(st.disabled || []).includes(s.id), esc(s.name), esc(s.org)).replace('<label class="switch">', favBtn(s.id) + '<label class="switch">')).join('') + '</div>';
+    let h = setFold('set_limits', 'Schwellen für Warnungen', '<div class="set">' + nu('frost', 'Frost ab Tiefstwert ≤', '°C') + nu('heat', 'Hitze ab Höchstwert ≥', '°C') + nu('gust', 'Sturmböen ab', 'km/h') + nu('rainDay', 'Starkregen ab', 'mm/Tag') + nu('thunderShare', 'Gewitter, wenn ≥', '% Modelle') + nu('lookaheadDays', 'Vorausschau', 'Tage') + '</div>');
+    h += setFold('set_map', 'Karte', '<div class="set">' + sw('mapEuOnly', st.mapEuOnly, 'Prognose nur aus ICON-EU', 'Regenradar ab ca. +2 Std.: einheitliche, kräftige Flächen. Aus = Abstufung und Blässe nach Einigkeit der 6 Modelle') + '</div>');
+    h += setFold('set_src', 'Wetterquellen', '<p class="grp-note">Gilt für die Wetter-Ansicht deiner Orte. Die Karte nutzt immer dieselben 6 Modelle.' + (has('models') ? ' Mit dem Stern merkst du dir Lieblingsmodelle, die Wetterseite vergleicht sie dann mit dem Durchschnitt.' : '') + '</p><div class="set" style="margin-top:8px">' +
+      WK.SOURCES.map(s => sw('src_' + s.id, !(st.disabled || []).includes(s.id), esc(s.name), esc(s.org)).replace('<label class="switch">', favBtn(s.id) + '<label class="switch">')).join('') + '</div>');
     // Kachelmannwetter: nur Links (öffnen die Seiten im Browser), keine Daten in der App
     const link = (url, label, sub) => '<a class="row" href="' + url + '" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><label style="cursor:pointer">' + label + '<span class="sub">' + sub + '</span></label><span class="muted" aria-hidden="true">↗</span></a>';
-    h += '<h2 class="grp">Kachelmannwetter</h2><div class="set">';
-    h += link('https://kachelmannwetter.com/de', 'Kachelmannwetter', 'Startseite');
-    h += link('https://kachelmannwetter.com/de/regenradar', 'Regenradar', 'Radar HD+ für Deutschland');
-    h += link('https://kachelmannwetter.com/de/vorhersage', 'Vorhersage', 'Wettervorhersagen');
-    h += link('https://kachelmannwetter.com/de/blitze', 'Blitze', 'Blitzortung Deutschland');
-    h += link('https://www.youtube.com/channel/UCb3xrYfO7IQcHnkjNHJH0IQ', 'YouTube: Kachelmannwetter', 'Offizieller Kanal: tägliche Wetterberichte, Livestreams bei Unwetter') + '</div>';
+    h += setFold('set_km', 'Kachelmannwetter', '<div class="set">' + link('https://kachelmannwetter.com/de', 'Kachelmannwetter', 'Startseite') +
+      link('https://kachelmannwetter.com/de/regenradar', 'Regenradar', 'Radar HD+ für Deutschland') +
+      link('https://kachelmannwetter.com/de/vorhersage', 'Vorhersage', 'Wettervorhersagen') +
+      link('https://kachelmannwetter.com/de/blitze', 'Blitze', 'Blitzortung Deutschland') +
+      link('https://www.youtube.com/channel/UCb3xrYfO7IQcHnkjNHJH0IQ', 'YouTube: Kachelmannwetter', 'Offizieller Kanal: tägliche Wetterberichte, Livestreams bei Unwetter') + '</div>', 'Links zu Radar, Vorhersage, Blitzen und YouTube');
     return h;
   }
   async function bgStatus() {
@@ -688,8 +704,8 @@
   // ---------- Ereignisse ----------
   function bind() {
     document.querySelector('nav.bottom').onclick = e => { const b = e.target.closest('[data-view]'); if (b) go(b.dataset.view); };
-    // aufklappbare Zeilen der Startseite: offen/zu merken (toggle bubbelt nicht, daher Capture)
-    $('#view-weather').addEventListener('toggle', e => {
+    // aufklappbare Zeilen der Startseite und Einstellungen: offen/zu merken (toggle bubbelt nicht, daher Capture)
+    for (const id of ['#view-weather', '#view-settings']) $(id).addEventListener('toggle', e => {
       const f = e.target.dataset && e.target.dataset.fold; if (!f) return;
       if (!!(S.settings.open || {})[f] === e.target.open) return;
       S.settings.open = { ...(S.settings.open || {}), [f]: e.target.open };
@@ -787,6 +803,7 @@
       else if (e.target.type === 'number') S.settings[k] = parseFloat(e.target.value);
       else S.settings[k] = e.target.value;
       await WK.save('settings', S.settings);
+      document.querySelectorAll('#view-settings .fold[data-fold]').forEach(f => { const t = setHint(f.dataset.fold), s = f.querySelector('summary span'); if (t && s) s.textContent = t; });
       if (k.startsWith('src_') || k === 'dwd' || k === 'nina') refreshAll(true);
       if (k === 'mapEuOnly' && window.WKMap) WKMap.setOptions({ euOnly: S.settings.mapEuOnly });
       if (k === 'extended' || k.startsWith('feat_')) {

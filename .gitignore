@@ -1,4 +1,4 @@
 # Wird bei jedem GitHub-Ablauf neu vom DWD geholt
 docs/data/icon/
-# Pegel NRW mit Messwerten: nur lokal erzeugt (scripts/pegel.mjs)
+# Pegel NRW: nur für Tests am PC (homeassistant/wk_pegel.py --lokal)
 docs/data/pegel-nrw*.json

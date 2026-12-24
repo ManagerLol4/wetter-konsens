@@ -11,6 +11,15 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v35 – 24.12.2026 – ManagerLol4 (mit Claude)
+- **Einstellungen aufklappbar**: Zusatzfunktionen, Benachrichtigungen, Schwellen, Karte, Wetterquellen (17) und Kachelmannwetter
+  sind jetzt Zeilen zum Auf- und Zuklappen. Zugeklappt steht der Stand daneben (z. B. „16 von 17 eingeschaltet“), offen/zu wird
+  gemerkt. Im Rentnermodus bleibt der einzige Abschnitt (Benachrichtigungen) offen.
+- **Wasserstände an Bächen und Flüssen in NRW** kommen über Home Assistant beim Repo-Besitzer: alle 15 Min. in den Zweig
+  `pegel-daten` (immer nur ein Commit, bitte nicht in main übernehmen). Fehlt er, zeigt die App die bundesweiten Angaben aus v34.
+- Technik: `docs/app.js` (`setFold`, `setHint`, `tuneHtml`), `docs/pegel.js` (`SRC`, `grab`), neu `homeassistant/wk_pegel.py`
+  und `homeassistant/wetter_konsens_pegel.yaml`; ersetzt `scripts/pegel.mjs`. Test am PC: `python homeassistant/wk_pegel.py --lokal`.
+
 ## v34 – 24.12.2026 – ManagerLol4 (mit Claude)
 - **Bäche und Flüsse jetzt bundesweit** (rund 1300 Pegel) mit der amtlichen Hochwasser-Einstufung und Link zum Messwert beim
   Land. In v33 blieben sie leer, weil das Landesnetz NRW die GitHub-Server sperrt.
