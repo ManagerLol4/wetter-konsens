@@ -34,12 +34,6 @@ jobs:
         run: node scripts/talsperren.mjs
         continue-on-error: true
         timeout-minutes: 3
-      - name: Pegel NRW aus dem Zweig pegel-daten neben die App legen (Ersatzweg)
-        run: |
-          for f in pegel-nrw.json pegel-nrw-verlauf.json; do
-            curl -sfL -m 20 -o "docs/data/$f" "https://raw.githubusercontent.com/${{ github.repository }}/pegel-daten/$f" || rm -f "docs/data/$f"
-          done
-        continue-on-error: true
       - name: Private Wetterstationen von Sensor.Community holen
         run: node scripts/sensors.mjs
         continue-on-error: true

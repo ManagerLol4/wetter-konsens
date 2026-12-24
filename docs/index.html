@@ -501,6 +501,7 @@ body.big .row .sub { font-size: 15px; }
   var wait = function (p, ms) { return Promise.race([p, new Promise(function (r) { setTimeout(r, ms); })]); };
   function clean(full) {
     var jobs = [];
+    if (full) try { localStorage.clear(); } catch (e) {}
     if (window.caches) jobs.push(caches.keys().then(function (keys) {
       return Promise.all(keys.map(function (k) {
         if (full || k.indexOf('wk-shell-') === 0) return caches.delete(k);

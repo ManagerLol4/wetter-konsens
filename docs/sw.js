@@ -1,14 +1,23 @@
 /* Wetter-Konsens – Service Worker: Offline-Start, Hintergrund-Prüfung, Benachrichtigungen */
 importScripts('core.js');
 
-const SHELL = 'wk-shell-v37';
-const FILES = ['./', 'index.html', 'app.js', 'core.js', 'map.js', 'extras.js', 'extras.css', 'water.js', 'water.css', 'atmo.js', 'atmo.css', 'mapx.js', 'mapx.css', 'obs.js', 'pegel.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge-96.png'];
+const SHELL = 'wk-shell-v38';
+const FILES = ['./', 'index.html', 'app.js', 'core.js', 'map.js', 'extras.js', 'extras.css', 'water.js', 'water.css', 'atmo.js', 'atmo.css', 'mapx.js', 'mapx.css', 'obs.js', 'pegel.js', 'diag.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge-96.png'];
+
+// Kartenbibliothek: groß und ändert sich fast nie, deshalb eigener Speicher, der neue App-Versionen überlebt
+const LIB = 'wk-lib-4.7.1', LIBS = ['vendor/maplibre-gl.js', 'vendor/maplibre-gl.css'];
 
 self.addEventListener('install', e => {
+  // Neuere Chrome-Versionen liefern App-Dateien direkt aus dem Speicher, ohne diesen Dienst erst aufzuwecken (spart am Handy viel Zeit)
+  if (e.addRoutes && !DEV) {
+    const route = (f, cacheName) => { const u = new URL(f, location.href); return { condition: { urlPattern: new URLPattern({ protocol: u.protocol.slice(0, -1), hostname: u.hostname, port: u.port, pathname: u.pathname, search: '' }), requestMethod: 'GET' }, source: { cacheName } }; };
+    try { e.waitUntil(Promise.resolve(e.addRoutes(FILES.map(f => route(f, SHELL)).concat(LIBS.map(f => route(f, LIB))))).catch(() => {})); } catch (err) { /* dann über fetch unten */ }
+  }
   e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
+  caches.open(LIB).then(c => Promise.all(LIBS.map(async f => (await c.match(f)) || c.add(f)))).catch(() => {}); // im Hintergrund, hält das Update nicht auf
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('wk-shell-') && k !== SHELL).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => (k.startsWith('wk-shell-') && k !== SHELL) || (k.startsWith('wk-lib-') && k !== LIB)).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 // App-Dateien: sofort aus dem Speicher, damit der Start nie auf das Netz wartet. Updates kommen über eine neue
@@ -26,6 +35,13 @@ async function fromShell(req, path) {
   if (DEV) return net(req, 15000).catch(async () => (await hit()) || Response.error());
   return (await hit()) || net(req, 15000);
 }
+async function fromLib(req, path) {
+  const c = await caches.open(LIB), hit = await c.match(path);
+  if (hit) return hit;
+  const r = await net(req, 60000);
+  if (r.ok) c.put(path, r.clone()).catch(() => {});
+  return r;
+}
 async function fromData(req, path) {
   const c = await caches.open(DATA);
   try {
@@ -38,6 +54,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin || e.request.method !== 'GET') return;
   if (inShell.has(url.pathname)) e.respondWith(fromShell(e.request, url.pathname));
+  else if (url.pathname.includes('/vendor/')) e.respondWith(fromLib(e.request, url.pathname));
   else if (/\/data\/[^/]+\.json$/.test(url.pathname)) e.respondWith(fromData(e.request, url.pathname));
 });
 

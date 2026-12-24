@@ -40,9 +40,10 @@
 
   // ---------- Start ----------
   // Start: Menü sofort bedienbar machen, nichts Langsames abwarten (sonst schwarze Seite ohne Reaktion)
+  const T = window.__wkT = {}; // Startzeiten für „Verbindung prüfen“
   const step = s => { window.__wkStep = s; };
   async function init() {
-    step('Menü');
+    step('Menü'); T.app = performance.now();
     bind();
     if ('serviceWorker' in navigator) {
       // Neue App-Version: einmal automatisch neu laden
@@ -67,21 +68,24 @@
     const hid = await WK.load('hiddenWarn', {});
     S.hidden = hid && typeof hid === 'object' ? hid : {};
     step('gespeicherte Wetterdaten lesen');
-    await Promise.all(S.locs.map(async l => {
+    const read = async l => {
       const d = await WK.load('data_' + l.id, null);
-      S.data[l.id] = d && typeof d === 'object' && d.series ? d : null;
-    }));
+      if (!S.data[l.id]) S.data[l.id] = d && typeof d === 'object' && d.series ? d : null;
+    };
     const q = new URLSearchParams(location.search);
     if (q.get('loc')) S.active = q.get('loc');
     if (!S.locs.find(l => l.id === S.active)) S.active = S.locs[0] && S.locs[0].id;
+    // erst nur den angezeigten Ort lesen und zeigen, die anderen danach
+    const first = S.locs.find(l => l.id === S.active);
+    if (first) await read(first);
     step('Anzeige');
     applyBig();
     extendedNav();
     go(S.locs.length ? (q.get('view') || 'weather') : 'places');
-    window.__wkStarted = true;
-    // feste Orte sofort abrufen, nur „Standort“ wartet auf die Ortung
-    const fresh = () => { refreshAll(false, l => !l.gps); updateGps().catch(e => console.warn('GPS', e)).then(() => refreshAll(false)); };
-    fresh();
+    window.__wkStarted = true; T.show = performance.now();
+    // sofort abrufen (Standort mit der letzten Position), nach der Ortung nur bei neuem Ort noch einmal
+    const fresh = () => { refreshAll(false).then(() => { T.fresh = T.fresh || performance.now(); }); updateGps().catch(e => console.warn('GPS', e)).then(moved => { if (moved) refreshAll(false); }); };
+    Promise.all(S.locs.filter(l => l !== first).map(read)).then(() => { if (S.locs.length > 1) S.view === 'weather' ? badge() : rerender(); fresh(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) fresh(); });
   }
 
@@ -92,9 +96,14 @@
     if (!pos) return;
     const lat = +pos.coords.latitude.toFixed(3), lon = +pos.coords.longitude.toFixed(3);
     if (Math.abs(lat - g.lat) > 0.02 || Math.abs(lon - g.lon) > 0.02) {
-      g.lat = lat; g.lon = lon; S.data[g.id] = null;
+      // in der Nähe alte Werte stehen lassen, bis die neuen da sind; weit weg wären sie falsch
+      const near = Math.abs(lat - g.lat) < 0.25 && Math.abs(lon - g.lon) < 0.35;
+      g.lat = lat; g.lon = lon;
+      if (near && S.data[g.id]) S.data[g.id].moved = true; else S.data[g.id] = null;
+      if (S.view === 'weather' && !near) rerender();
       g.place = await reverse(lat, lon);
-      await WK.save('locations', S.locs);
+      WK.save('locations', S.locs).catch(e => console.warn('speichern', e));
+      return true;
     }
   }
   async function reverse(lat, lon) {
@@ -105,22 +114,26 @@
     return lat.toFixed(2) + ', ' + lon.toFixed(2);
   }
 
-  async function refreshAll(force, only) {
+  async function refreshAll(force) {
     const act = S.locs.find(l => l.id === S.active);
     const order = act ? [act, ...S.locs.filter(l => l !== act)] : S.locs;
-    await Promise.all(order.filter(l => (force || (stale(l) && !S.loading[l.id])) && (!only || only(l))).map(refresh));
+    await Promise.all(order.filter(l => force || (stale(l) && !S.loading[l.id])).map(refresh));
     notifyCheck();
   }
-  const stale = l => !S.data[l.id] || (S.data[l.id].v || 1) < WK.DATA_VERSION || Date.now() - S.data[l.id].fetched > 15 * 60e3;
+  const stale = l => !S.data[l.id] || S.data[l.id].moved || (S.data[l.id].v || 1) < WK.DATA_VERSION || Date.now() - S.data[l.id].fetched > 15 * 60e3;
   async function refresh(loc) {
-    S.loading[loc.id] = true; rerender();
+    // andere Orte ändern an der Startseite nur die Zahl der Warnungen, dafür nicht alles neu zeichnen
+    const paint = () => { if (loc.id === S.active || S.view !== 'weather') rerender(); else badge(); };
+    const pos = loc.lat + ',' + loc.lon;
+    S.loading[loc.id] = true; paint();
     try {
-      const d = await WK.fetchAll(loc, S.settings, S.data[loc.id]);
+      const d = await WK.fetchAll({ ...loc }, S.settings, S.data[loc.id] && !S.data[loc.id].moved ? S.data[loc.id] : null);
+      if (loc.lat + ',' + loc.lon !== pos) return refresh(loc); // Standort hat sich während des Abrufs geändert
       S.data[loc.id] = d;
       WK.save('data_' + loc.id, d).catch(e => console.warn('speichern', e)); // nicht abwarten: Anzeige geht vor
     } catch (e) { toast('Abruf fehlgeschlagen: ' + e.message); }
     S.loading[loc.id] = false;
-    rerender();
+    paint();
   }
   async function notifyCheck() {
     if (!swReg || !('Notification' in window) || Notification.permission !== 'granted') return;
@@ -156,10 +169,10 @@
     if (window.maplibregl) return Promise.resolve();
     return new Promise((res, rej) => {
       const css = document.createElement('link');
-      css.rel = 'stylesheet'; css.href = 'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css';
+      css.rel = 'stylesheet'; css.href = 'vendor/maplibre-gl.css'; // MapLibre 4.7.1, liegt bei der App (kein fremder Server nötig)
       document.head.appendChild(css);
       const s = document.createElement('script');
-      s.src = 'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js';
+      s.src = 'vendor/maplibre-gl.js';
       s.onload = () => {
         const m = document.createElement('script'); m.src = 'map.js'; m.onload = res; m.onerror = rej; document.head.appendChild(m);
       };
@@ -188,10 +201,17 @@
   function closeQuadView() { const q = $('#quadWrap'); if (q.hidden) return; if (window.WKMap && WKMap.closeQuad) WKMap.closeQuad(); q.hidden = true; q.innerHTML = ''; $('#mapWrap').style.visibility = ''; }
 
   // ---------- Wetter ----------
+  // Auswertung je Datensatz nur einmal rechnen (sie wird für Zahl der Warnungen, Startseite und Orte gebraucht), neu zur vollen Stunde
+  const consMemo = new WeakMap();
+  function consOf(d) {
+    const h = Math.floor(Date.now() / 36e5), m = consMemo.get(d);
+    if (m && m.h === h) return m.c;
+    const c = WK.consensus(d); consMemo.set(d, { h, c }); return c;
+  }
   function curEvents(loc) {
     const d = S.data[loc.id];
     if (!d) return [];
-    return WK.events({ ...loc, name: locName(loc) }, d, WK.consensus(d), S.settings);
+    return WK.events({ ...loc, name: locName(loc) }, d, consOf(d), S.settings);
   }
   // Mit × ausgeblendete Warnungen: nur auf der Startseite weg, unter „Warnungen“ bleiben sie stehen.
   // Gemerkt wird die Stufe: wird dieselbe Warnung später schlimmer, erscheint sie wieder.
@@ -217,7 +237,7 @@
       v.innerHTML = '<div class="hero"><div class="hero-top"><div class="place">' + (loc.gps ? PIN : '') + esc(locName(loc)) + '</div></div><div class="loading"><span class="spin">' + REFRESH + '</span>Frage ' + WK.SOURCES.length + ' Wetterquellen ab …</div></div>';
       return;
     }
-    const cons = WK.consensus(data);
+    const cons = consOf(data);
     const evs = WK.events({ ...loc, name: locName(loc) }, data, cons, S.settings).filter(e => !isHidden(e));
     if (S.settings.big) { v.innerHTML = bigHtml(loc, data, cons, evs); return; }
     // Oben immer sichtbar: Lage jetzt, Warnungen, Stunden, 14 Tage. Darunter alles Weitere als aufklappbare Zeilen.
@@ -597,7 +617,7 @@
         '<div id="loclist"></div></div>';
     }
     $('#loclist').innerHTML = S.locs.map(l => {
-      const d = S.data[l.id], c = d && WK.consensus(d), h = c && c.now, td = c && c.daily[0];
+      const d = S.data[l.id], c = d && consOf(d), h = c && c.now, td = c && c.daily[0];
       return '<div class="loc' + (l.id === S.active ? ' act' : '') + '" data-pick="' + l.id + '">' +
         '<div><div class="n">' + (l.gps ? PIN : '') + esc(locName(l)) + '</div><div class="s">' + (h ? WK.iconFor(h.k, h.night) + WK.LABEL[h.k] : 'lädt …') +
         (td ? ', ' + fmt(td.Tn.mean) + '° bis ' + fmt(td.Tx.mean) + '°' : '') + '</div></div>' +
@@ -664,6 +684,7 @@
     // Rentnermodus: es gibt nur diesen einen Abschnitt, daher offen lassen
     h += md === 'big' ? '<h2 class="grp">Benachrichtigungen</h2>' + p : setFold('set_push', 'Benachrichtigungen', p);
     if (has('tune')) h += tuneHtml(st, sw, nu);
+    if (md !== 'big') h += setFold('set_diag', 'Verbindung prüfen', '<p class="grp-note">Prüft jeden Server einzeln, falls etwas nicht lädt.</p><button class="btn sec" id="btnDiag">Jetzt prüfen</button><div id="diagOut"></div>');
     h += '</div><p class="muted" id="bgInfo" style="margin:14px 4px"></p></div>';
     $('#view-settings').innerHTML = h;
     bgStatus();
@@ -839,6 +860,12 @@
         const p = await Notification.requestPermission();
         if (p === 'granted') { await enableBackground(); notifyCheck(); }
         renderSettings();
+      }
+      if (e.target.id === 'btnDiag') {
+        const ver = 'caches' in window ? caches.keys().then(k => (k.find(x => x.startsWith('wk-shell-')) || '–').replace('wk-shell-', '')).catch(() => '–') : Promise.resolve('–');
+        const run = async () => WKDiag($('#diagOut'), await ver);
+        if (window.WKDiag) run();
+        else { const sc = document.createElement('script'); sc.src = 'diag.js'; sc.onload = run; document.head.appendChild(sc); }
       }
       if (e.target.id === 'btnTest' && swReg) swReg.showNotification('Wetter-Konsens', { body: 'Benachrichtigungen funktionieren.', icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', tag: 'test' });
     };

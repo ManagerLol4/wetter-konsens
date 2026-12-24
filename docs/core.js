@@ -170,7 +170,7 @@
 
   async function fetchYr(loc) {
     const j = await getJSON('https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=' +
-      (+loc.lat).toFixed(4) + '&lon=' + (+loc.lon).toFixed(4));
+      (+loc.lat).toFixed(4) + '&lon=' + (+loc.lon).toFixed(4), 10000);
     const pts = [];
     for (const e of j.properties.timeseries) {
       const n1 = e.data.next_1_hours;
@@ -186,12 +186,12 @@
     return pts.filter(p => p.t != null);
   }
 
-  async function fetchMosmix(loc, offset) {
+  async function fetchMosmix(loc) {
     const now = new Date();
     const from = new Date(now.getTime() - 3 * 864e5).toISOString().slice(0, 10);
     const to = new Date(now.getTime() + 11 * 864e5).toISOString().slice(0, 10);
     const j = await getJSON('https://api.brightsky.dev/weather?lat=' + loc.lat + '&lon=' + loc.lon +
-      '&date=' + from + '&last_date=' + to);
+      '&date=' + from + '&last_date=' + to, 10000);
     const pts = [];
     for (const w of j.weather || []) {
       const ts = Date.parse(w.timestamp) / 1000;
@@ -203,7 +203,7 @@
   }
 
   async function fetchAlerts(loc) {
-    const j = await getJSON('https://api.brightsky.dev/alerts?lat=' + loc.lat + '&lon=' + loc.lon);
+    const j = await getJSON('https://api.brightsky.dev/alerts?lat=' + loc.lat + '&lon=' + loc.lon, 10000);
     return (j.alerts || []).map(a => ({
       id: a.alert_id, severity: a.severity, onset: a.onset, expires: a.expires,
       event: a.event_de, headline: a.headline_de, description: a.description_de, instruction: a.instruction_de,
@@ -233,11 +233,12 @@
     const off = settings.disabled || [];
     const om = OM_MODELS.map(m => m.id).filter(id => !off.includes(id));
     const status = {};
-    const [omR, yrR, alR, niR] = await Promise.allSettled([
+    const [omR, yrR, alR, niR, mxR] = await Promise.allSettled([
       fetchOpenMeteo(loc, om),
       off.includes('yr') ? Promise.resolve(null) : fetchYr(loc),
       settings.dwd ? fetchAlerts(loc) : Promise.resolve([]),
       settings.nina ? fetchNina(loc) : Promise.resolve({ list: [] }),
+      off.includes('mosmix') ? Promise.resolve([]) : fetchMosmix(loc),
     ]);
     const nina = niR.status === 'fulfilled' ? niR.value.list : [];
     if (niR.status === 'fulfilled') status.nina = 'ok'; else status.nina = 'Fehler: ' + niR.reason.message;
@@ -252,7 +253,7 @@
     if (yrR.status === 'fulfilled' && yrR.value) { series.yr = yrR.value; status.yr = 'ok'; }
     else if (!off.includes('yr')) status.yr = 'Fehler: ' + (yrR.reason && yrR.reason.message);
     if (!off.includes('mosmix')) {
-      try { const m = await fetchMosmix(loc, offset); if (m.length) { series.mosmix = m; status.mosmix = 'ok'; } else status.mosmix = 'keine Daten hier'; }
+      try { if (mxR.status !== 'fulfilled') throw mxR.reason; const m = mxR.value; if (m.length) { series.mosmix = m; status.mosmix = 'ok'; } else status.mosmix = 'keine Daten hier'; }
       catch (e) { status.mosmix = 'Fehler: ' + e.message; }
     }
     const alerts = alR.status === 'fulfilled' ? alR.value : [];
@@ -524,18 +525,28 @@
 
   // ---------- Speicher (Cache API, für Seite und Service Worker) ----------
   const STORE = 'wk-state';
+  // Kleine Dinge, die der Start braucht, zusätzlich im localStorage: sofort lesbar, die Cache API ist am Handy oft träge.
+  // Der Service Worker kennt kein localStorage und liest weiter aus der Cache API.
+  const FAST = new Set(['locations', 'settings', 'active', 'hiddenWarn']);
+  const fastSet = (key, v) => { if (FAST.has(key)) try { localStorage.setItem('wk-s-' + key, JSON.stringify(v)); } catch (e) { /* dann nur Cache API */ } };
+  const fastGet = key => { if (FAST.has(key)) try { const s = localStorage.getItem('wk-s-' + key); return s == null ? undefined : JSON.parse(s); } catch (e) { /* dann Cache API */ } };
   async function load(key, fallback) {
+    const quick = fastGet(key);
+    if (quick !== undefined) return quick;
     try {
       // Zeitlimit: hängt der Speicher des Browsers (kommt auf Handys vor), startet die App trotzdem
       const read = (async () => {
         const c = await caches.open(STORE);
         const r = await c.match('/__state/' + key);
-        return r ? await r.json() : fallback;
+        if (!r) return fallback;
+        const v = await r.json(); fastSet(key, v);
+        return v;
       })();
       return await Promise.race([read, new Promise((_, rej) => setTimeout(() => rej(new Error('Zeitlimit')), 4000))]);
     } catch (e) { console.warn('load ' + key, e); return fallback; }
   }
   async function save(key, value) {
+    fastSet(key, value);
     const c = await caches.open(STORE);
     await c.put('/__state/' + key, new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } }));
   }

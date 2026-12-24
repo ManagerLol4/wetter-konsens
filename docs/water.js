@@ -71,8 +71,8 @@
     if (!window.WKPegel) throw new Error('pegel.js fehlt');
     const L = await WKPegel.land(wsv);
     return { updated: L.updated, list: L.s.map(s => ({
-      uuid: s.v == null ? s.id : 'nrw-' + s.id, k: s.k, txt: s.txt, link: s.link, name: s.n, water: s.w, lat: s.la, lon: s.lo, dist: km(loc.lat, loc.lon, s.la, s.lo),
-      W: { v: s.v, ts: s.ts, state: s.st, unit: 'cm' }, Q: null, trend: s.d != null ? { d: s.d, h: s.dh } : null, mnw: s.mnw, mw: s.mw, mhw: s.mhw, inf: s.inf,
+      uuid: s.id, k: s.k, txt: s.txt, link: s.link, name: s.n, water: s.w, lat: s.la, lon: s.lo, dist: km(loc.lat, loc.lon, s.la, s.lo),
+      W: { v: null, ts: s.ts, state: s.st, unit: 'cm' }, Q: null,
     })).filter(s => s.dist <= 30) };
   }
   async function loadWsv(loc) {
@@ -147,14 +147,6 @@
     const e = { t: Date.now(), status: 'loading' };
     if (uuid.startsWith('lhp-')) return; // nur Einstufung, kein Verlauf
     series.set(uuid, e);
-    if (uuid.startsWith('nrw-')) {
-      const id = uuid.slice(4);
-      Promise.all([WKPegel.history(id), WKPegel.nrw()]).then(([pts, all]) => {
-        const s = all.find(x => x.id === id) || {};
-        Object.assign(e, { status: 'ok', hourly: true, pts, mnw: s.mnw, mhw: s.mhw, mw: s.mw });
-      }).catch(() => { e.status = 'err'; e.t = Date.now() - TTL + 60e3; }).then(() => { if (rerenderFn) rerenderFn(); });
-      return;
-    }
     Promise.allSettled([getJson(PO + '/' + uuid + '/W/measurements.json?start=P7D'), getJson(PO + '/' + uuid + '/W.json?includeCharacteristicValues=true')]).then(([m, cv]) => {
       if (m.status !== 'fulfilled' || !m.value.length) { e.status = 'err'; e.t = Date.now() - TTL + 60e3; }
       else {
@@ -177,8 +169,7 @@
     return (data.gauges ? gaugesHtml(data.gauges) : wait('gauges', 'Pegel in der Nähe')) + (data.flood ? floodHtml(data.flood) : wait('flood', 'Abflussvorhersage')) + (data.dams ? damsHtml(data.dams) : '');
   }
 
-  const STATE = { low: ['Niedrigwasser', 'low'], normal: ['normal', 'norm'], high: ['Hochwasser', 'high'], 'out-dated': ['Messwert veraltet', 'old'],
-    info1: ['Informationswert 1 erreicht', 'high'], info2: ['Informationswert 2 erreicht', 'high'], info3: ['Informationswert 3 erreicht', 'high'] };
+  const STATE = { low: ['Niedrigwasser', 'low'], normal: ['normal', 'norm'], high: ['Hochwasser', 'high'], 'out-dated': ['Messwert veraltet', 'old'] };
 
   const RETRY = '<button class="wt-more" data-wt-retry>Noch einmal versuchen</button>';
   function gaugesHtml(g) {
@@ -220,7 +211,7 @@
     const e = series.get(s.uuid);
     if (!e || e.status === 'loading') return '<div class="wt-load sm"><span class="spin">' + SPIN + '</span>Lade Verlauf der letzten 7 Tage …</div>';
     if (e.status === 'err') return '<p class="wt-msg">Verlauf gerade nicht abrufbar. Zum erneuten Versuch zu- und wieder aufklappen.</p>';
-    const P = e.pts.filter((p, i) => e.hourly || i % 4 === 0 || i === e.pts.length - 1); // stündlich reicht
+    const P = e.pts.filter((p, i) => i % 4 === 0 || i === e.pts.length - 1); // stündlich reicht
     if (P.length < 3) return '<p class="wt-msg">Zu wenige Messwerte für einen Verlauf.</p>';
     const W = 360, top = 14, ch = 110, Hh = top + ch + 20;
     const t1 = Date.now(), t0 = t1 - 7 * 864e5;

@@ -11,6 +11,18 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v38 – 24.12.2026 – ManagerLol4 (mit Claude)
+- **Schnellerer Start am Handy**: Der angezeigte Ort erscheint zuerst, alles andere folgt im Hintergrund. Beim Standort bleiben die
+  letzten Werte stehen, bis die neuen da sind (außer man ist weit weg).
+- **Karten laden auch bei Störungen**: Fällt der Server für den Kartenhintergrund aus, erscheint das Radar trotzdem, mit Hinweis.
+  Die Kartenbibliothek liegt jetzt bei der App statt auf einem fremden Server.
+- **Neu: Mehr → „Verbindung prüfen“** zeigt für jeden Server, ob und wie schnell er antwortet, dazu Version und Startzeiten.
+- **Entfernt: Wasserstände NRW über Home Assistant.** Bäche und Flüsse kommen wieder nur vom Hochwasserportal der Länder
+  (Einstufung und Link zum Land, ohne Zentimeter, weniger Bäche in NRW). Bundeswasserstraßen unverändert mit Wasserstand und Verlauf.
+- Technik: `docs/core.js` (`FAST`: Orte/Einstellungen zusätzlich im localStorage), `docs/app.js` (`consOf`, `read`, `refresh`), `docs/sw.js` (Static
+  Routing `addRoutes`, Speicher `wk-lib-4.7.1`), `docs/vendor/` (MapLibre 4.7.1), `docs/map.js` (`jget`, `baseFail`), neu `docs/diag.js`;
+  weg: `homeassistant/wk_pegel.py`, `homeassistant/wetter_konsens_pegel.yaml`, Zweig `pegel-daten`.
+
 ## v37 – 24.12.2026 – ManagerLol4 (mit Claude)
 - **App startet sofort**, auch bei schlechtem oder hängendem Netz: Sie kommt jetzt aus dem Speicher des Handys und wartet beim
   Öffnen nicht mehr auf den Server. Neue Versionen lädt sie im Hintergrund und startet sich dann einmal selbst neu.

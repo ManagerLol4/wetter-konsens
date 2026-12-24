@@ -108,7 +108,7 @@
     return { type: 'FeatureCollection', features: wsv.concat(b.value || []) };
   });
   const loadLand = async wsv => (await WKPegel.land(wsv)).s.map(s => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lo, s.la] },
-    properties: { k: s.k, water: s.w, name: s.n, v: s.v, unit: 'cm', lab: s.v == null ? s.w : s.v + ' cm', txt: s.txt, link: s.link, st: s.st, ts: s.ts, d: s.d, dh: s.dh } }));
+    properties: { k: s.k, water: s.w, name: s.n, lab: s.w, txt: s.txt, link: s.link, st: s.st, ts: s.ts } }));
   const loadWsv = async () => {
     const d = await getJson('https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json?includeTimeseries=true&includeCurrentMeasurement=true&timeseries=W');
     const features = [];
@@ -149,13 +149,12 @@
 
   // ---------- Popups ----------
   const STATE = { low: 'niedrig, unter mittlerem Niedrigwasser', normal: 'normal', high: 'hoch, über mittlerem Hochwasser',
-    unknown: 'keine Einstufung', 'out-dated': 'Messwert veraltet', commented: 'Wert mit Anmerkung',
-    info1: 'Informationswert 1 erreicht', info2: 'Informationswert 2 erreicht', info3: 'Informationswert 3 erreicht' };
+    unknown: 'keine Einstufung', 'out-dated': 'Messwert veraltet', commented: 'Wert mit Anmerkung' };
   const row = (k, v) => '<div class="mx-r"><span>' + esc(k) + '</span><b>' + v + '</b></div>';
   function gaugePop(p) {
     return '<div class="mx-h">' + esc(p.water) + '</div><div class="mx-s">' + esc(p.name) + '</div>' +
       (window.WKPegel ? row('Art', esc(WKPegel.ONE[p.k])) : '') + (p.v != null ? row('Wasserstand', esc(fmt(+p.v)) + ' ' + esc(p.unit)) : '') +
-      (p.d != null ? row('Trend', (+p.d > 0 ? '+' : +p.d < 0 ? '−' : '±') + esc(fmt(Math.abs(+p.d))) + ' cm in ' + esc(p.dh) + ' Std.') : '') + row('Einstufung', esc(p.txt && (p.v == null || p.st === 'lhp') ? p.txt : STATE[p.st] || STATE.unknown)) + (p.ts ? row('Gemessen', esc(when(p.ts))) : '') +
+      row('Einstufung', esc(p.txt && (p.v == null || p.st === 'lhp') ? p.txt : STATE[p.st] || STATE.unknown)) + (p.ts ? row('Gemessen', esc(when(p.ts))) : '') +
       (p.link ? '<div class="mx-r"><a href="' + esc(p.link) + '" target="_blank" rel="noopener">Messwerte beim Land ↗</a></div>' : '');
   }
   function damPop(p) {

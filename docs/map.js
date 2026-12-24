@@ -5,6 +5,12 @@
   // Gemeinsam für alle Karten (bis zu 4 in der Vierfach-Ansicht): Datencaches, damit nichts doppelt abgerufen wird
   const gridCache = new Map(), pending = new Map();
   let bsOut = null, bsData = null, bsLoading = null, euIndex = null, cacheLoaded = false, saveT = null, mapxP = null;
+  // Abruf mit Zeitlimit: ein hängender Server darf die Karte nicht aufhalten
+  async function jget(url, ms) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+    try { const r = await fetch(url, { signal: ctl.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
+    catch (e) { throw ctl.signal.aborted ? new Error('keine Antwort') : e; } finally { clearTimeout(t); }
+  }
   // Zusatzebenen (Satellit, Warngebiete, Pegel, Talsperren) aus mapx.js, bei Bedarf nachgeladen
   const loadMapX = () => window.WKMapX ? Promise.resolve() : mapxP || (mapxP = new Promise(res => {
     const sc = document.createElement('script'); sc.src = 'mapx.js'; sc.onload = res; sc.onerror = res; document.head.appendChild(sc);
@@ -27,6 +33,7 @@
 
   let map, el, mode = copt.mode || 'radar', frames = [], idx = -1, timer = null, owned = [], hour = 0, refreshT = null, gridReq = 0;
   let BEFORE = null, PLACEBEFORE = null; // Wetter-Ebenen vor den Grenzen, Pegel/Talsperren vor den Ortsnamen
+  let baseFail = false;
   let mapReady = false; // Grundkarte da? (isStyleLoaded() ist auch bei jedem nachladenden Bild kurz false)
   let lastGrid = null, PLACES = null; const ovOn = new Set();
   const $ = s => el.querySelector(s);
@@ -87,7 +94,18 @@
     });
     map.touchZoomRotate.disableRotation();
     if (!copt.compact) map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Wetter: DWD, RainViewer, EUMETSAT, Open-Meteo, WSV, <a href="https://www.hochwasserzentralen.de" target="_blank" rel="noopener">www.hochwasserzentralen.de</a>, Sensor.Community (ODbL)' }), 'bottom-left');
-    map.on('load', () => {
+    // Start, sobald die Grundkarte steht. Hängen einzelne Kacheln oder der ganze Kartenserver, geht es trotzdem los.
+    let styled = false;
+    map.on('style.load', () => { styled = true; setTimeout(start, 3000); });
+    map.on('load', () => start());
+    note('Karte lädt …');
+    setTimeout(() => {
+      if (styled || !map) return;
+      baseFail = true;
+      map.setStyle({ version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf', sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#24272d' } }] }, { diff: false });
+    }, 7000);
+    const start = () => {
+      if (mapReady || !map) return;
       mapReady = true;
       const at = el.querySelector('.maplibregl-ctrl-attrib');
       if (at) at.classList.remove('maplibregl-compact-show');
@@ -100,7 +118,7 @@
       // Popup-Knopf „Überflutungsflächen hier zeigen“ (mapx.js) schaltet die Ebene ein
       map.on('wk-overlay', e => { if (e.on && !ovOn.has(e.id)) toggleOverlay(e.id); });
       if (copt.onReady) copt.onReady(api);
-    });
+    };
     const mm = el.querySelector('.map-modes');
     mm.onclick = e => {
       const b = e.target.closest('[data-mode]'); if (b) return setMode(b.dataset.mode);
@@ -265,7 +283,7 @@
     } catch (e) { note('Karte nicht verfügbar: ' + e.message); }
     if (copt.onMode) copt.onMode(m);
   }
-  const note = t => { $('.map-note').textContent = t; };
+  const note = t => { $('.map-note').textContent = (baseFail ? 'Der Kartenhintergrund ist gerade nicht erreichbar. ' : '') + t; };
 
   // ---------- Radar ----------
   // Weltweit: RainViewer (Kacheln). Deutschland: DWD-Radarverbund (1 km) inkl. Vorhersage für knapp 2 Std.,
@@ -315,8 +333,7 @@
   }
   async function loadBs2() {
     const now = Date.now();
-    const j = await fetch('https://api.brightsky.dev/radar?format=compressed&date=' + new Date(now - 25 * 6e4).toISOString() + '&last_date=' + new Date(now + 3 * 36e5).toISOString())
-      .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+    const j = await jget('https://api.brightsky.dev/radar?format=compressed&date=' + new Date(now - 25 * 6e4).toISOString() + '&last_date=' + new Date(now + 3 * 36e5).toISOString(), 25000);
     bsData = { at: Date.now(), frames: j.radar.map(r => ({ ts: Date.parse(r.timestamp), b64: r.precipitation_5 })) };
     return bsData;
   }
@@ -338,7 +355,7 @@
     bsPromise = loadBs().catch(() => null);
     let past = [], host = '';
     try {
-      const j = await fetch('https://api.rainviewer.com/public/weather-maps.json').then(r => r.json());
+      const j = await jget('https://api.rainviewer.com/public/weather-maps.json', 6000);
       host = j.host; past = j.radar.past || [];
     } catch (e) { /* dann nur DWD */ }
     frames = past.map(p => ({ ts: p.time * 1000, fc: false, rv: { type: 'raster', tiles: [host + p.path + '/256/{z}/{x}/{y}/' + RV_SCHEME + '/1_1.png'], tileSize: 256, maxzoom: 7 } }));
@@ -393,8 +410,7 @@
     ['d926c7', [150, 40, 220]], ['fe0000', [150, 40, 220]], ['a00000', [150, 40, 220]], ['606060', [150, 40, 220]]]
     .map(([h, c]) => [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), c]);
   // Vorgeladene Bilder (GitHub-Ablauf, schnell); fehlt eins, direkt beim DWD fragen
-  const loadEuIndex = () => euIndex || (euIndex = fetch('data/icon/index.json?t=' + Math.floor(Date.now() / 3e5))
-    .then(r => r.ok ? r.json() : null).catch(() => null));
+  const loadEuIndex = () => euIndex || (euIndex = jget('data/icon/index.json?t=' + Math.floor(Date.now() / 3e5), 8000).catch(() => null));
   async function euSrcUrl(ts) {
     const ix = await loadEuIndex(), iso = new Date(ts).toISOString().replace('.000Z', 'Z');
     return ix && ix.frames && ix.frames[iso] ? 'data/icon/' + ix.frames[iso] : euUrl(ts);
@@ -719,7 +735,7 @@
       const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + chunk.map(p => p.lat).join(',') + '&longitude=' + chunk.map(p => p.lon).join(',') +
         '&hourly=' + ds.vars + '&models=' + ds.models.join(',') + '&forecast_hours=49&timeformat=unixtime&timezone=GMT';
       const pr = (async () => {
-        const j = await fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+        const j = await jget(url, 20000);
         (Array.isArray(j) ? j : [j]).forEach((loc, q) => gridCache.set(gk(ds, chunk[q]), { at: Date.now(), ...ds.reduce(loc.hourly) }));
       })();
       chunk.forEach(p => pending.set(gk(ds, p), pr));
