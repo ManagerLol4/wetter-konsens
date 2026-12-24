@@ -85,7 +85,7 @@
       attributionControl: false, dragRotate: false, pitchWithRotate: false, maxZoom: 11, minZoom: 2,
     });
     map.touchZoomRotate.disableRotation();
-    if (!copt.compact) map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Wetter: DWD, RainViewer, EUMETSAT, Open-Meteo, WSV, LANUK NRW, Sensor.Community (ODbL)' }), 'bottom-left');
+    if (!copt.compact) map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Wetter: DWD, RainViewer, EUMETSAT, Open-Meteo, WSV, <a href="https://www.hochwasserzentralen.de" target="_blank" rel="noopener">www.hochwasserzentralen.de</a>, Sensor.Community (ODbL)' }), 'bottom-left');
     map.on('load', () => {
       const at = el.querySelector('.maplibregl-ctrl-attrib');
       if (at) at.classList.remove('maplibregl-compact-show');

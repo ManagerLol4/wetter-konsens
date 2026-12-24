@@ -1,4 +1,4 @@
-/* Wetter-Konsens – Modul Wasser: Pegel (PEGELONLINE, Landespegel NRW über pegel.js), Abflussvorhersage (GloFAS über Open-Meteo), Talsperren (data/talsperren.json) */
+/* Wetter-Konsens – Modul Wasser: Pegel (PEGELONLINE, Pegel der Länder über pegel.js), Abflussvorhersage (GloFAS über Open-Meteo), Talsperren (data/talsperren.json) */
 (function () {
   'use strict';
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -48,26 +48,27 @@
     return p;
   }
 
-  // Bundeswasserstraßen (PEGELONLINE) und Landespegel NRW; eine Quelle darf ausfallen
+  // Bundeswasserstraßen (PEGELONLINE) und Pegel der Länder; eine Quelle darf ausfallen
   async function loadGauges(loc) {
-    const [a, b] = await Promise.allSettled([loadWsv(loc), loadNrw(loc)]);
-    const wsv = a.status === 'fulfilled' ? a.value : { radius: 30, list: [] }, nrw = b.status === 'fulfilled' ? b.value : [];
-    // dieselbe Messstelle in beiden Quellen: PEGELONLINE behalten
-    const own = nrw.filter(s => !wsv.list.some(w => w.water === s.water && km(w.lat, w.lon, s.lat, s.lon) < 0.3));
-    return { ok: a.status === 'fulfilled' || b.status === 'fulfilled', wsvOk: a.status === 'fulfilled', nrwOk: b.status === 'fulfilled',
-      radius: wsv.radius, list: wsv.list.concat(own).sort((x, y) => x.dist - y.dist) };
+    const [a] = await Promise.allSettled([loadWsv(loc)]);
+    const wsv = a.status === 'fulfilled' ? a.value : { radius: 30, all: [], list: [] };
+    const [b] = await Promise.allSettled([loadLand(loc, wsv.all)]), land = b.status === 'fulfilled' ? b.value : { list: [] };
+    return { ok: a.status === 'fulfilled' || b.status === 'fulfilled', wsvOk: a.status === 'fulfilled', landOk: b.status === 'fulfilled',
+      updated: land.updated, radius: wsv.radius, list: wsv.list.concat(land.list).sort((x, y) => x.dist - y.dist) };
   }
-  async function loadNrw(loc) {
+  async function loadLand(loc, wsv) {
     if (!window.WKPegel) throw new Error('pegel.js fehlt');
-    return (await WKPegel.nrw()).map(s => ({
-      uuid: 'nrw-' + s.id, nrw: s.id, k: s.k, name: s.n, water: s.w, lat: s.la, lon: s.lo, dist: km(loc.lat, loc.lon, s.la, s.lo),
+    const L = await WKPegel.land(wsv);
+    return { updated: L.updated, list: L.s.map(s => ({
+      uuid: s.v == null ? s.id : 'nrw-' + s.id, k: s.k, txt: s.txt, link: s.link, name: s.n, water: s.w, lat: s.la, lon: s.lo, dist: km(loc.lat, loc.lon, s.la, s.lo),
       W: { v: s.v, ts: s.ts, state: s.st, unit: 'cm' }, Q: null, trend: s.d != null ? { d: s.d, h: s.dh } : null, mnw: s.mnw, mw: s.mw, mhw: s.mhw, inf: s.inf,
-    })).filter(s => s.dist <= 30);
+    })).filter(s => s.dist <= 30) };
   }
   async function loadWsv(loc) {
     const q = r => PO + '.json?latitude=' + loc.lat.toFixed(4) + '&longitude=' + loc.lon.toFixed(4) + '&radius=' + r + '&includeTimeseries=true&includeCurrentMeasurement=true';
     let radius = 30, st = await getJson(q(30));
     if (!st.length) { radius = 80; st = await getJson(q(80)); }
+    const all = st.filter(s => s.latitude != null).map(s => ({ w: tc(s.water && s.water.longname), la: s.latitude, lo: s.longitude }));
     const list = st.filter(s => s.latitude != null && (s.timeseries || []).some(t => t.shortname === 'W'))
       .map(s => {
         const w = s.timeseries.find(t => t.shortname === 'W'), qq = s.timeseries.find(t => t.shortname === 'Q');
@@ -87,7 +88,7 @@
       const m = r.value, a = m[0], b = m[m.length - 1];
       list[i].trend = { d: b.value - a.value, h: Math.round((Date.parse(b.timestamp) - Date.parse(a.timestamp)) / 36e5) };
     });
-    return { radius, list };
+    return { radius, all, list };
   }
 
   // GloFAS-Raster (ca. 5 km): an der genauen Stelle liegt oft nur ein Bach. Daher 5×5 Zellen im Umkreis
@@ -133,6 +134,7 @@
     const c = series.get(uuid);
     if (c && (c.status === 'loading' || Date.now() - c.t < TTL)) return;
     const e = { t: Date.now(), status: 'loading' };
+    if (uuid.startsWith('lhp-')) return; // nur Einstufung, kein Verlauf
     series.set(uuid, e);
     if (uuid.startsWith('nrw-')) {
       const id = uuid.slice(4);
@@ -167,16 +169,16 @@
 
   function gaugesHtml(g) {
     const head = '<section class="sec wt"><div class="sec-h"><h2>Pegel in der Nähe</h2><span>antippen für Verlauf</span></div>';
-    const note = '<p class="wt-note">Bundeswasserstraßen: PEGELONLINE (WSV). Bäche und Flüsse: <a href="https://www.hochwasserportal.nrw" target="_blank" rel="noopener">Hochwasserportal NRW</a> (LANUK), ungeprüfte Rohdaten, nur für NRW verfügbar. Als Bach zählen Gewässer mit weniger als 100 km² Einzugsgebiet oder „Bach“ im Namen.</p>';
+    const note = '<p class="wt-note">Bundeswasserstraßen: PEGELONLINE (WSV). Bäche und Flüsse: Datenquelle <a href="https://www.hochwasserzentralen.de" target="_blank" rel="noopener">www.hochwasserzentralen.de</a>' + (g && g.updated ? ', Stand ' + new Date(g.updated).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '') + '. Dort gibt es nur die Hochwasserlage, den Messwert zeigt der Link beim Land. Ungeprüfte Rohdaten.</p>';
     if (!g || !g.ok) return head + '<p class="wt-msg">Pegeldaten gerade nicht erreichbar. Bitte später noch einmal aktualisieren.</p></section>';
     const P = window.WKPegel, cnt = k => g.list.filter(s => s.k === k).length;
     const chips = P ? '<div class="wt-chips" role="group" aria-label="Gewässerarten">' + P.KINDS.map(([k, l]) =>
       '<button data-wt-k="' + k + '" aria-pressed="' + P.has(k) + '"' + (P.has(k) ? ' class="on"' : '') + '>' + l + ' <small>' + cnt(k) + '</small></button>').join('') + '</div>' : '';
-    const miss = (g.wsvOk ? '' : '<p class="wt-msg">Bundeswasserstraßen gerade nicht erreichbar.</p>') + (g.nrwOk ? '' : '<p class="wt-msg">Bäche und Flüsse gerade nicht erreichbar.</p>');
+    const miss = (g.wsvOk ? '' : '<p class="wt-msg">Bundeswasserstraßen gerade nicht erreichbar.</p>') + (g.landOk ? '' : '<p class="wt-msg">Bäche und Flüsse gerade nicht erreichbar.</p>');
     const hits = g.list.filter(s => !P || P.has(s.k));
     if (!hits.length) return head + chips + miss + '<p class="wt-msg">' + (P && !P.kinds().length ? 'Wähle oben mindestens eine Gewässerart aus.' : 'Für diese Auswahl gibt es in der Nähe keinen Pegel.') + '</p>' + note + '</section>';
     const rows = hits.slice(0, limit).map(s => {
-      const st = STATE[s.W.state], isOpen = open.has(s.uuid);
+      const st = s.W.state === 'lhp' ? [s.txt, 'high'] : s.W.v == null && s.txt ? [s.txt, 'norm'] : STATE[s.W.state], isOpen = open.has(s.uuid);
       const age = s.W.ts ? (Date.now() - Date.parse(s.W.ts)) / 36e5 : null;
       let trend = '';
       if (s.trend) {
@@ -188,9 +190,9 @@
       if (age != null && age > 3) sub.push('Stand ' + new Date(s.W.ts).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' Uhr');
       return '<div class="wt-gw' + (isOpen ? ' open' : '') + '"><button class="wt-g" data-wt-st="' + esc(s.uuid) + '" aria-expanded="' + isOpen + '">' +
         '<span class="wt-gn"><b>' + esc(s.water) + '</b> ' + esc(s.name) + '<small>' + esc(sub.join(', ')) + '</small></span>' +
-        '<span class="wt-gv"><span class="wt-w">' + (s.W.v != null ? fmt(s.W.v) : '–') + '<small> ' + esc(s.W.unit) + '</small></span>' +
+        '<span class="wt-gv">' + (s.W.v == null && s.txt ? '' : '<span class="wt-w">' + (s.W.v != null ? fmt(s.W.v) : '–') + '<small> ' + esc(s.W.unit) + '</small></span>') +
         (trend ? '<small class="wt-tr' + (s.trend.d >= 3 ? ' up' : s.trend.d <= -3 ? ' dn' : '') + '">' + esc(trend) + '</small>' : '') +
-        (st ? '<small class="wt-st ' + st[1] + '">' + st[0] + '</small>' : '') + '</span></button>' +
+        (st ? '<small class="wt-st ' + st[1] + '">' + esc(st[0]) + '</small>' : '') + '</span></button>' +
         (isOpen ? '<div class="wt-det">' + seriesHtml(s) + '</div>' : '') + '</div>';
     }).join('');
     return head + chips + miss + (g.radius > 30 && hits.some(s => s.k === 'wsv') ? '<p class="wt-msg">Im Umkreis von 30 km gibt es keine Bundeswasserstraße, dafür wurde bis 80 km gesucht.</p>' : '') +
@@ -199,6 +201,8 @@
   }
 
   function seriesHtml(s) {
+    if (s.W.v == null && s.txt) return '<p class="wt-cap">Einstufung des Landes: ' + esc(s.txt) + (s.W.ts ? ', gemessen ' + new Date(s.W.ts).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + ' Uhr' : '') + '.' +
+      (s.link ? ' <a href="' + esc(s.link) + '" target="_blank" rel="noopener">Wasserstand und Verlauf beim Land ansehen ↗</a>' : '') + '</p>';
     const e = series.get(s.uuid);
     if (!e || e.status === 'loading') return '<div class="wt-load sm"><span class="spin">' + SPIN + '</span>Lade Verlauf der letzten 7 Tage …</div>';
     if (e.status === 'err') return '<p class="wt-msg">Verlauf gerade nicht abrufbar. Zum erneuten Versuch zu- und wieder aufklappen.</p>';

@@ -34,10 +34,6 @@ jobs:
         run: node scripts/talsperren.mjs
         continue-on-error: true
         timeout-minutes: 3
-      - name: Pegel an Bächen und Flüssen in NRW holen
-        run: node scripts/pegel.mjs
-        continue-on-error: true
-        timeout-minutes: 4
       - name: Private Wetterstationen von Sensor.Community holen
         run: node scripts/sensors.mjs
         continue-on-error: true

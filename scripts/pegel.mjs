@@ -2,6 +2,7 @@
 //   docs/data/pegel-nrw.json          aktuelle Werte, Kennwerte, Trend, Gewässerart (bach/fluss)
 //   docs/data/pegel-nrw-verlauf.json  stündlicher Verlauf der letzten 7 Tage (nur beim Aufklappen geladen)
 // Ein Skript ist nötig, weil das Portal keine Abrufe direkt aus dem Browser erlaubt.
+// ACHTUNG: Das Landesnetz NRW sperrt die GitHub-Server. Läuft daher nicht im GitHub-Ablauf, nur von einem Anschluss in Deutschland.
 // Der Verlauf wird aus der zuletzt veröffentlichten Datei fortgeschrieben; nur fehlende Pegel werden einzeln geholt.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 

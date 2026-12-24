@@ -1,4 +1,4 @@
 # Wird bei jedem GitHub-Ablauf neu vom DWD geholt
 docs/data/icon/
-# Pegel NRW: ebenfalls bei jedem Ablauf neu
+# Pegel NRW mit Messwerten: nur lokal erzeugt (scripts/pegel.mjs)
 docs/data/pegel-nrw*.json

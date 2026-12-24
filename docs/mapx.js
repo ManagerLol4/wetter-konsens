@@ -93,15 +93,13 @@
 
   // ---------- Daten für Overlays ----------
   const loadGauges = () => cached('gauges', async () => {
-    const [a, b] = await Promise.allSettled([loadWsv(), loadNrw()]);
+    const [a] = await Promise.allSettled([loadWsv()]), wsv = a.value || [];
+    const [b] = await Promise.allSettled([loadLand(wsv.map(f => ({ w: f.properties.water, lo: f.geometry.coordinates[0], la: f.geometry.coordinates[1] })))]);
     if (a.status !== 'fulfilled' && b.status !== 'fulfilled') throw a.reason;
-    const wsv = a.value || [], near = (p, q) => Math.abs(p[0] - q[0]) < 0.004 && Math.abs(p[1] - q[1]) < 0.003;
-    // dieselbe Messstelle in beiden Quellen: PEGELONLINE behalten
-    const own = (b.value || []).filter(f => !wsv.some(w => w.properties.water === f.properties.water && near(w.geometry.coordinates, f.geometry.coordinates)));
-    return { type: 'FeatureCollection', features: wsv.concat(own) };
+    return { type: 'FeatureCollection', features: wsv.concat(b.value || []) };
   });
-  const loadNrw = async () => (await WKPegel.nrw()).map(s => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lo, s.la] },
-    properties: { k: s.k, water: s.w, name: s.n, v: s.v, unit: 'cm', lab: s.v + ' cm', st: s.st, ts: s.ts, d: s.d, dh: s.dh } }));
+  const loadLand = async wsv => (await WKPegel.land(wsv)).s.map(s => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lo, s.la] },
+    properties: { k: s.k, water: s.w, name: s.n, v: s.v, unit: 'cm', lab: s.v == null ? s.w : s.v + ' cm', txt: s.txt, link: s.link, st: s.st, ts: s.ts, d: s.d, dh: s.dh } }));
   const loadWsv = async () => {
     const d = await getJson('https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json?includeTimeseries=true&includeCurrentMeasurement=true&timeseries=W');
     const features = [];
@@ -147,8 +145,9 @@
   const row = (k, v) => '<div class="mx-r"><span>' + esc(k) + '</span><b>' + v + '</b></div>';
   function gaugePop(p) {
     return '<div class="mx-h">' + esc(p.water) + '</div><div class="mx-s">' + esc(p.name) + '</div>' +
-      (window.WKPegel ? row('Art', esc(WKPegel.ONE[p.k])) : '') + row('Wasserstand', esc(fmt(+p.v)) + ' ' + esc(p.unit)) +
-      (p.d != null ? row('Trend', (+p.d > 0 ? '+' : +p.d < 0 ? '−' : '±') + esc(fmt(Math.abs(+p.d))) + ' cm in ' + esc(p.dh) + ' Std.') : '') + row('Einstufung', esc(STATE[p.st] || STATE.unknown)) + row('Gemessen', esc(when(p.ts)));
+      (window.WKPegel ? row('Art', esc(WKPegel.ONE[p.k])) : '') + (p.v != null ? row('Wasserstand', esc(fmt(+p.v)) + ' ' + esc(p.unit)) : '') +
+      (p.d != null ? row('Trend', (+p.d > 0 ? '+' : +p.d < 0 ? '−' : '±') + esc(fmt(Math.abs(+p.d))) + ' cm in ' + esc(p.dh) + ' Std.') : '') + row('Einstufung', esc(p.txt && (p.v == null || p.st === 'lhp') ? p.txt : STATE[p.st] || STATE.unknown)) + (p.ts ? row('Gemessen', esc(when(p.ts))) : '') +
+      (p.link ? '<div class="mx-r"><a href="' + esc(p.link) + '" target="_blank" rel="noopener">Messwerte beim Land ↗</a></div>' : '');
   }
   function damPop(p) {
     const has = +p.pc >= 0;
@@ -173,7 +172,7 @@
       layers: () => [
         { id: 'mx-gauges', type: 'circle', paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, ['match', ['get', 'st'], ['unknown', 'out-dated', 'commented'], 2.5, 3.5], 10, ['match', ['get', 'st'], ['unknown', 'out-dated', 'commented'], 5, 7]],
-          'circle-color': ['match', ['get', 'st'], ['high', 'info1', 'info2', 'info3'], '#ff6b6b', 'normal', '#6c9cff', 'low', '#a3abb6', '#5d6570'],
+          'circle-color': ['match', ['get', 'st'], ['high', 'lhp', 'info1', 'info2', 'info3'], '#ff6b6b', 'normal', '#6c9cff', 'low', '#a3abb6', '#5d6570'],
           'circle-opacity': ['match', ['get', 'st'], ['unknown', 'out-dated', 'commented'], 0.7, 0.95],
           'circle-stroke-color': '#15181d', 'circle-stroke-width': 1 } },
         { id: 'mx-gauges-lab', type: 'symbol', minzoom: 8,

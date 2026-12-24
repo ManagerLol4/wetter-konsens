@@ -1,5 +1,8 @@
 /* Wetter-Konsens – Gemeinsames für Pegel in Liste (water.js) und Karte (mapx.js, map.js):
-   Gewässerarten, Filter (wird gemerkt) und Landespegel NRW (data/pegel-nrw.json aus scripts/pegel.mjs) */
+   Gewässerarten, Filter (wird gemerkt) und Pegel der Länder an Bächen und Flüssen:
+   - bundesweit Hochwasserlage vom Länderübergreifenden Hochwasserportal (LHP, CC BY 4.0), ohne Zentimeterwerte
+   - NRW zusätzlich mit Messwerten und deutlich mehr Bächen, falls data/pegel-nrw.json vorhanden ist (scripts/pegel.mjs;
+     das Landesnetz NRW sperrt die GitHub-Server, das Skript muss daher von einem Anschluss in Deutschland laufen) */
 (function () {
   'use strict';
   const KINDS = [['bach', 'Bäche'], ['fluss', 'Flüsse'], ['wsv', 'Bundeswasserstraßen']];
@@ -32,12 +35,47 @@
     if (s.mnw && s.v <= s.mnw) return 'low';
     return s.mhw || s.mnw || s.inf ? 'normal' : 'unknown';
   }
-  const nrw = async () => (await json('pegel-nrw.json')).s.map(s => ({ ...s, st: state(s) }));
+  // nur frische Datei verwenden; fehlt sie, gibt es eben nur die bundesweiten Angaben
+  const nrw = async () => { const j = await json('pegel-nrw.json'); return Date.now() - Date.parse(j.updated) > 6 * 36e5 ? [] : j.s.map(s => ({ ...s, st: state(s) })); };
+
+  // „…bach“, Gräben usw. sind Bäche, dazu die Gewässer in NRW mit weniger als 100 km² Einzugsgebiet (Stand LANUK 12/2026)
+  const SMALL_NRW = new Set(['Anger', 'Brucht', 'Düssel', 'Elbsche', 'Exter', 'Heder', 'Henne', 'Hoppecke', 'Hundem', 'Ibbenbürener Aa', 'Ilse',
+    'Issumer Fleuth', 'Itter', 'Kürtener Sülz', 'Münstersche Aa', 'Nierskanal', 'Odeborn', 'Pader', 'Schlinge', 'Wiehl']);
+  const kindOf = (w, state) => /(bach|bächle|graben|beke|siepen)$/i.test(w) || (state === 'DE-NW' && SMALL_NRW.has(w)) ? 'bach' : 'fluss';
+  const plain = s => String(s || '').replace(/&#(\d+);/g, (m, c) => String.fromCharCode(c)).replace(/&amp;/g, '&');
+  let lhpC = null;
+  function lhp() {
+    if (lhpC && Date.now() - lhpC.t < TTL) return lhpC.p;
+    const p = fetch('https://api.hochwasserzentralen.de/public/v1/data/stations').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(j => ({
+      updated: Date.parse(j.updated),
+      s: (j.features || []).filter(f => f.geometry && f.properties).map(f => {
+        const q = f.properties, c = q.lhpClass;
+        return { id: 'lhp-' + f.id, n: q.name, w: q.water, k: kindOf(q.water || '', q.stateId), lo: f.geometry.coordinates[0], la: f.geometry.coordinates[1],
+          ts: q.timestamp ? Date.parse(q.timestamp.replace(' ', 'T')) : null, cls: c, txt: c > 0 ? plain(q.stateClassName) : c === 0 ? 'kein Hochwasser' : 'derzeit keine Daten',
+          link: /^https?:/.test(q.stationLink || '') ? q.stationLink : '', st: c > 0 ? 'lhp' : c === 0 ? 'normal' : 'unknown' };
+      }),
+    }));
+    lhpC = { t: Date.now(), p };
+    p.catch(() => { lhpC = null; });
+    return p;
+  }
+  const km = (a, b) => Math.hypot((a.la - b.la) * 111.2, (a.lo - b.lo) * 111.2 * Math.cos(a.la * Math.PI / 180));
+  // alle Landespegel; wsv = Pegel von PEGELONLINE, die nicht doppelt erscheinen sollen
+  async function land(wsv) {
+    const [a, b] = await Promise.allSettled([lhp(), nrw()]);
+    if (a.status !== 'fulfilled' && b.status !== 'fulfilled') throw a.reason;
+    const L = a.value ? a.value.s : [], N = b.value || [], used = new Set();
+    for (const s of N) {
+      const m = L.find(x => x.w === s.w && km(x, s) < 0.5);
+      if (m) { used.add(m); s.cls = m.cls; s.txt = m.txt; s.link = m.link; if (m.cls > 0 && !/^info/.test(s.st)) s.st = 'lhp'; }
+    }
+    return { updated: a.value && a.value.updated, s: N.concat(L.filter(x => !used.has(x))).filter(s => !(wsv || []).some(x => x.w === s.w && km(x, s) < 2)) };
+  }
   // Verlauf eines Landespegels: [[Zeit, cm], …] stündlich, 7 Tage
   async function history(id) {
     const j = await json('pegel-nrw-verlauf.json'), a = (j.s || {})[id] || [];
     return a.map((v, i) => [(j.end - a.length + 1 + i) * 36e5, v]).filter(p => p[1] != null);
   }
 
-  window.WKPegel = { KINDS, ONE, has: k => on.has(k), kinds: () => [...on], toggle, nrw, history };
+  window.WKPegel = { KINDS, ONE, has: k => on.has(k), kinds: () => [...on], toggle, nrw, land, history };
 })();

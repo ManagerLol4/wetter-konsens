@@ -11,6 +11,15 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v34 – 24.12.2026 – ManagerLol4 (mit Claude)
+- **Bäche und Flüsse jetzt bundesweit** (rund 1300 Pegel) mit der amtlichen Hochwasser-Einstufung und Link zum Messwert beim
+  Land. In v33 blieben sie leer, weil das Landesnetz NRW die GitHub-Server sperrt.
+- Filter wie in v33 beschrieben. Als Bach zählt „…bach“, „…graben“ usw. im Namen, in NRW zusätzlich Gewässer unter 100 km² Einzugsgebiet.
+- Zentimeterwerte, Verlauf und die vielen kleinen Bäche in NRW erscheinen nur, wenn eine frische `docs/data/pegel-nrw.json`
+  vorhanden ist. `scripts/pegel.mjs` erzeugt sie, muss aber von einem Anschluss in Deutschland laufen (nicht im GitHub-Ablauf).
+- Technik: `docs/pegel.js` (`lhp`: LHP-PublicAPI direkt aus dem Browser, `land`: beide Quellen zusammenführen, `kindOf`),
+  `docs/water.js` (`loadLand`), `docs/mapx.js` (`loadLand`), Schritt aus `.github/workflows/pages.yml` wieder entfernt.
+
 ## v33 – 24.12.2026 – ManagerLol4 (mit Claude)
 - **Pegel jetzt auch an Bächen und Flüssen** (275 Landespegel in NRW), bisher gab es nur Bundeswasserstraßen.
 - **Filter nach Gewässerart** im Bereich Umwelt und auf der Karte (dort neben „Pegel“, sobald die Ebene an ist): Bäche,
