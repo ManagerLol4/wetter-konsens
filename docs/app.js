@@ -79,14 +79,16 @@
     extendedNav();
     go(S.locs.length ? (q.get('view') || 'weather') : 'places');
     window.__wkStarted = true;
-    updateGps().catch(e => console.warn('GPS', e)).then(() => refreshAll(false));
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) updateGps().catch(() => {}).then(() => refreshAll(false)); });
+    // feste Orte sofort abrufen, nur „Standort“ wartet auf die Ortung
+    const fresh = () => { refreshAll(false, l => !l.gps); updateGps().catch(e => console.warn('GPS', e)).then(() => refreshAll(false)); };
+    fresh();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) fresh(); });
   }
 
   async function updateGps() {
     const g = S.locs.find(l => l.gps);
     if (!g || !navigator.geolocation) return;
-    const pos = await new Promise(res => navigator.geolocation.getCurrentPosition(p => res(p), () => res(null), { timeout: 10000, maximumAge: 10 * 60e3 }));
+    const pos = await new Promise(res => navigator.geolocation.getCurrentPosition(p => res(p), () => res(null), { timeout: 5000, maximumAge: 10 * 60e3 }));
     if (!pos) return;
     const lat = +pos.coords.latitude.toFixed(3), lon = +pos.coords.longitude.toFixed(3);
     if (Math.abs(lat - g.lat) > 0.02 || Math.abs(lon - g.lon) > 0.02) {
@@ -97,16 +99,16 @@
   }
   async function reverse(lat, lon) {
     try {
-      const r = await fetch('https://api.brightsky.dev/alerts?lat=' + lat + '&lon=' + lon).then(r => r.json());
+      const r = await fetch('https://api.brightsky.dev/alerts?lat=' + lat + '&lon=' + lon, window.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(6000) } : {}).then(r => r.json());
       if (r.location && r.location.name) return r.location.name;
     } catch (e) {}
     return lat.toFixed(2) + ', ' + lon.toFixed(2);
   }
 
-  async function refreshAll(force) {
+  async function refreshAll(force, only) {
     const act = S.locs.find(l => l.id === S.active);
     const order = act ? [act, ...S.locs.filter(l => l !== act)] : S.locs;
-    await Promise.all(order.filter(l => force || stale(l)).map(refresh));
+    await Promise.all(order.filter(l => (force || (stale(l) && !S.loading[l.id])) && (!only || only(l))).map(refresh));
     notifyCheck();
   }
   const stale = l => !S.data[l.id] || (S.data[l.id].v || 1) < WK.DATA_VERSION || Date.now() - S.data[l.id].fetched > 15 * 60e3;
@@ -115,7 +117,7 @@
     try {
       const d = await WK.fetchAll(loc, S.settings, S.data[loc.id]);
       S.data[loc.id] = d;
-      await WK.save('data_' + loc.id, d);
+      WK.save('data_' + loc.id, d).catch(e => console.warn('speichern', e)); // nicht abwarten: Anzeige geht vor
     } catch (e) { toast('Abruf fehlgeschlagen: ' + e.message); }
     S.loading[loc.id] = false;
     rerender();

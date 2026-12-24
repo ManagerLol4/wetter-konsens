@@ -11,6 +11,14 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v37 – 24.12.2026 – ManagerLol4 (mit Claude)
+- **App startet sofort**, auch bei schlechtem oder hängendem Netz: Sie kommt jetzt aus dem Speicher des Handys und wartet beim
+  Öffnen nicht mehr auf den Server. Neue Versionen lädt sie im Hintergrund und startet sich dann einmal selbst neu.
+- **Wetterdaten kommen schneller**: Feste Orte werden sofort abgerufen und warten nicht mehr auf die Standortbestimmung.
+- Technik: `docs/sw.js` (App-Dateien erst Speicher, `data/*.json` erst Netz mit 8 s Zeitlimit, eigener Speicher `wk-data`; auf `localhost`
+  weiter erst Netz), `docs/index.html` (Schriften blockieren den Start nicht), `docs/app.js` (`fresh`, `refreshAll(force, only)`).
+  **Wichtig:** Ohne neue Versionsnummer in `sw.js` kommt eine Änderung jetzt gar nicht mehr auf den Handys an.
+
 ## v36 – 24.12.2026 – ManagerLol4 (mit Claude)
 - **Pegel laden zuverlässiger**: Hing eine einzige Quelle, blieb der ganze Wasser-Bereich bei „Lade Pegel …“ stehen. Jetzt hat
   jeder Abruf ein Zeitlimit, jeder Abschnitt erscheint, sobald er da ist, und bei Ausfall gibt es **Noch einmal versuchen**.

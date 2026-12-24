@@ -1,7 +1,7 @@
 /* Wetter-Konsens – Service Worker: Offline-Start, Hintergrund-Prüfung, Benachrichtigungen */
 importScripts('core.js');
 
-const SHELL = 'wk-shell-v36';
+const SHELL = 'wk-shell-v37';
 const FILES = ['./', 'index.html', 'app.js', 'core.js', 'map.js', 'extras.js', 'extras.css', 'water.js', 'water.css', 'atmo.js', 'atmo.css', 'mapx.js', 'mapx.css', 'obs.js', 'pegel.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge-96.png'];
 
 self.addEventListener('install', e => {
@@ -11,17 +11,34 @@ self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('wk-shell-') && k !== SHELL).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
-// App-Dateien: erst Netz (damit Updates ankommen), sonst Cache. Wetter-APIs laufen direkt übers Netz.
+// App-Dateien: sofort aus dem Speicher, damit der Start nie auf das Netz wartet. Updates kommen über eine neue
+// Versionsnummer oben: der Browser lädt dann alle FILES im Hintergrund, danach lädt sich die App einmal neu.
+// Datendateien (data/): erst Netz, aber höchstens 8 s, sonst letzter Stand. Wetter-APIs laufen direkt übers Netz.
+const DATA = 'wk-data', DEV = location.hostname === 'localhost' && !location.search.includes('live');
+const inShell = new Set(FILES.map(f => new URL(f, location.href).pathname));
+function net(req, ms) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+  // no-cache: beim Server nachfragen, ob es eine neuere Fassung gibt
+  return fetch(req.mode === 'navigate' ? req.url : req, { cache: 'no-cache', signal: ctl.signal }).finally(() => clearTimeout(t));
+}
+async function fromShell(req, path) {
+  const c = await caches.open(SHELL), hit = () => c.match(path);
+  if (DEV) return net(req, 15000).catch(async () => (await hit()) || Response.error());
+  return (await hit()) || net(req, 15000);
+}
+async function fromData(req, path) {
+  const c = await caches.open(DATA);
+  try {
+    const r = await net(req, 8000);
+    if (r.ok) c.put(path, r.clone()).catch(() => {}); // ohne ?t=…, sonst sammelt sich jede Fassung an
+    return r;
+  } catch (e) { return (await c.match(path)) || Response.error(); }
+}
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin || e.request.method !== 'GET') return;
-  e.respondWith(
-    // no-cache: beim Server nachfragen, ob es eine neuere Fassung gibt (sonst liefert der Browser bis zu 10 Min. alte Dateien)
-    fetch(e.request.mode === 'navigate' ? e.request.url : e.request, { cache: 'no-cache' }).then(r => {
-      if (r.ok) { const copy = r.clone(); caches.open(SHELL).then(c => c.put(e.request, copy)); }
-      return r;
-    }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html')))
-  );
+  if (inShell.has(url.pathname)) e.respondWith(fromShell(e.request, url.pathname));
+  else if (/\/data\/[^/]+\.json$/.test(url.pathname)) e.respondWith(fromData(e.request, url.pathname));
 });
 
 self.addEventListener('periodicsync', e => {

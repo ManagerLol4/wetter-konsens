@@ -11,7 +11,7 @@ des anderen im Code suchen muss:
 @CHANGELOG.md
 
 ## Bei jeder veröffentlichten Änderung
-1. Versionsnummer in `docs/sw.js` um 1 erhöhen (`const SHELL = 'wk-shell-vNN'`) – sonst laden die Handys die neue Fassung nicht.
+1. Versionsnummer in `docs/sw.js` um 1 erhöhen (`const SHELL = 'wk-shell-vNN'`) – sonst laden die Handys die neue Fassung **nie** (seit v37 startet die App immer aus dem Speicher).
 2. **Oben in CHANGELOG.md einen Eintrag ergänzen** – im selben Commit:
    `## vNN – TT.MM.JJJJ – Name` · was Nutzer merken (kurz, auf Deutsch) · eine Zeile **Technik** (Dateien, Funktionen, Datenquellen).
 3. Commit-Nachricht auf Deutsch, kurz, was sich ändert.
