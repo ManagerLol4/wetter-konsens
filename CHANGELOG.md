@@ -11,6 +11,13 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v39 – 24.12.2026 – ManagerLol4 (mit Claude)
+- **Schwarze Karte**: Unterbricht das Handy die Grafikausgabe, baut sich die Karte jetzt nach etwa 2 Sekunden selbst neu auf
+  (bisher blieb sie ohne Meldung schwarz). Gibt es gar keine Grafik, steht da, was man tun kann.
+- **Karten brauchen viel weniger Grafikspeicher**: höchstens 6 Radarzeitpunkte gleichzeitig statt gut 40, und am Handy eine sparsamere Auflösung.
+- **„Verbindung prüfen“** zeigt auch, ob die Kartengrafik funktioniert und wann sie zuletzt abgebrochen ist.
+- Technik: `docs/map.js` (`watchGl`, `rebuild`, `lite`, `needLayer`, `layerReady`, `prune`, `noGl`), `docs/diag.js` (`gl`), `docs/app.js` (`openMap`).
+
 ## v38 – 24.12.2026 – ManagerLol4 (mit Claude)
 - **Schnellerer Start am Handy**: Der angezeigte Ort erscheint zuerst, alles andere folgt im Hintergrund. Beim Standort bleiben die
   letzten Werte stehen, bis die neuen da sind (außer man ist weit weg).

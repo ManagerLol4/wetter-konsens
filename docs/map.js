@@ -77,7 +77,31 @@
         '<span class="map-sep"></span><button data-quad>Vierfach</button>' : '');
   }
   function renderModes() { const m = el && el.querySelector('.map-modes'); if (m) m.innerHTML = modesHtml(); }
-  function init(container, center, places, local) {
+  // Bricht das Handy die Grafikausgabe ab (Speicher knapp, lange im Hintergrund), bliebe die Karte schwarz.
+  // Meist stellt der Browser sie selbst wieder her, sonst nach 2 s neu aufbauen, danach sparsamer (lite).
+  let lite = false, lost = 0;
+  function watchGl(m) {
+    const cv = m.getCanvas(); let t = null;
+    cv.addEventListener('webglcontextlost', () => {
+      if (m !== map) return;
+      try { localStorage.setItem('wk-gl', JSON.stringify({ at: Date.now(), n: ++lost })); } catch (e) { /* nur für „Verbindung prüfen“ */ }
+      note('Die Kartenanzeige wurde vom Handy unterbrochen und startet neu …');
+      t = setTimeout(rebuild, 2000);
+    });
+    cv.addEventListener('webglcontextrestored', () => { clearTimeout(t); if (m === map) setMode(mode); });
+  }
+  function rebuild() {
+    if (!map) return;
+    if (document.hidden) { document.addEventListener('visibilitychange', rebuild, { once: true }); return; }
+    const view = { center: map.getCenter(), zoom: map.getZoom() };
+    if (lost > 3) return note('Das Handy hat die Kartenanzeige mehrfach unterbrochen. Schließ die App ganz und öffne sie neu, notfalls das Handy neu starten.');
+    lite = true; stop(); clearTimeout(refreshT);
+    try { map.remove(); } catch (e) { /* ohne Grafik nicht sauber entfernbar */ }
+    map = null; mapReady = false; baseFail = false; owned = []; frames = []; idx = -1; lastGrid = null; ptMarker = null; ptPop = null;
+    try { init(el, init.center, PLACES, false, view); } catch (e) { el.innerHTML = noGl(e); }
+  }
+  const noGl = e => '<div class="empty" style="color:#c9d1d8"><b style="color:#fff">Karte kann nicht gezeichnet werden</b>Das Handy stellt der App gerade keine Grafik (WebGL) bereit. Schließ die App ganz und öffne sie neu. Hilft das nicht, starte das Handy neu oder aktualisiere Chrome.</div>';
+  function init(container, center, places, local, view) {
     el = container;
     PLACES = places || [];
     el.classList.toggle('map-compact', !!copt.compact);
@@ -90,9 +114,11 @@
       '<div class="jumps"></div><div class="legend"></div><div class="map-note"></div><a class="km-link" href="https://kachelmannwetter.com/de/regenradar" target="_blank" rel="noopener">Bei Kachelmannwetter ansehen ↗</a></div>';
     map = new maplibregl.Map({
       container: $('#mapBox, .mapbox'), style: 'https://tiles.openfreemap.org/styles/dark', center: [center[1], center[0]], zoom: 5.4,
+      pixelRatio: Math.min(window.devicePixelRatio || 1, lite ? 1 : 2), // schont den Grafikspeicher am Handy
       attributionControl: false, dragRotate: false, pitchWithRotate: false, maxZoom: 11, minZoom: 2,
     });
     map.touchZoomRotate.disableRotation();
+    watchGl(map);
     if (!copt.compact) map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Wetter: DWD, RainViewer, EUMETSAT, Open-Meteo, WSV, <a href="https://www.hochwasserzentralen.de" target="_blank" rel="noopener">www.hochwasserzentralen.de</a>, Sensor.Community (ODbL)' }), 'bottom-left');
     // Start, sobald die Grundkarte steht. Hängen einzelne Kacheln oder der ganze Kartenserver, geht es trotzdem los.
     let styled = false;
@@ -111,7 +137,7 @@
       if (at) at.classList.remove('maplibregl-compact-show');
       styleBase();
       addPlaces(places || []);
-      if (copt.view) map.jumpTo(copt.view);
+      if (view || copt.view) map.jumpTo(view || copt.view);
       else if (local) viewAround(init.center, false); // mit Ort: ca. 100 km Umkreis; ohne: ganz Deutschland
       setMode(mode);
       for (const o of ovOn) applyOverlay(o, true);
@@ -394,10 +420,8 @@
       if (!d) { f.bsFailed = true; return; }
       const fr = d.frames.find(x => Math.abs(x.ts - f.ts) < 150000);
       if (!fr) { f.bsNone = true; return; }
-      const url = await bsImage(fr);
-      if (mode !== 'radar' || !frames.includes(f)) return;
-      f.dwdLayer = addRaster({ type: 'image', url, coordinates: bsOut.coords }, 0);
-      applyOpacity();
+      f.bsUrl = await bsImage(fr);
+      if (mode === 'radar' && frames[idx] === f) applyOpacity();
     })().catch(() => { f.bsFailed = true; });
     return f.bsReady;
   }
@@ -541,7 +565,25 @@
     const order = [nowI, ...frames.map((_, i) => i).filter(i => i > nowI), ...frames.map((_, i) => i).filter(i => i < nowI).reverse()];
     for (const i of order) { if (mode !== 'radar') return; await ensureBs(frames[i]); if (frames[idx] === frames[i]) label(frames[i]); }
   }
+  // Radarbilder kommen erst beim Anzeigen in den Grafikspeicher, höchstens MAX_TEX Zeitpunkte gleichzeitig.
+  // Alle auf einmal (gut 40 große Bilder) können am Handy die Grafikausgabe abbrechen: dann bleibt die Karte schwarz.
+  const MAX_TEX = 6; let recent = [], coming = null; // coming: wird gerade geladen
+  function needLayer(f) { if (f && f.bsUrl && !f.dwdLayer) f.dwdLayer = addRaster({ type: 'image', url: f.bsUrl, coordinates: bsOut.coords }, 0); }
+  // neues Bild erst zeigen, wenn es geladen ist (sonst flackert die Animation)
+  async function layerReady(f) {
+    needLayer(f);
+    const id = f && f.dwdLayer;
+    for (let n = 0; id && n < 16 && map && map.getSource(id) && !map.isSourceLoaded(id); n++) await new Promise(r => setTimeout(r, 50));
+  }
+  function prune() {
+    recent = [frames[idx], ...recent.filter(f => f !== frames[idx])].filter(f => frames.includes(f));
+    for (const f of frames) if ((f.dwdLayer || f.rvLayer) && f !== frames[idx] && f !== coming && !recent.slice(0, MAX_TEX).includes(f) && !(timer && f === frames[idx + 1])) {
+      for (const id of [f.dwdLayer, f.rvLayer]) if (id) { if (map.getLayer(id)) map.removeLayer(id); if (map.getSource(id)) map.removeSource(id); owned = owned.filter(o => o !== id); }
+      f.dwdLayer = f.rvLayer = f.rvReady = null;
+    }
+  }
   function applyOpacity() {
+    needLayer(frames[idx]); prune();
     frames.forEach((g, j) => {
       const on = j === idx;
       if (g.rvLayer && map.getLayer(g.rvLayer)) map.setPaintProperty(g.rvLayer, 'raster-opacity', on ? 0.9 : 0);
@@ -583,6 +625,7 @@
     el.querySelectorAll('.jumps button').forEach(b => b.classList.toggle('on', +b.dataset.i === i));
     if (!frames.length) { hour = i; paintGrid(); return; }
     const f = frames[i], my = ++showSeq;
+    coming = f;
     if (f.model) {
       // altes Bild stehen lassen, bis das ICON-EU-Bild da ist (max. 3 s), sonst Modell-Durchschnitt
       if (!f.eu && !f.euFailed) { label(f, 'lädt …'); await Promise.race([ensureEu(f), new Promise(r => setTimeout(r, 3000))]); }
@@ -601,6 +644,7 @@
     await ensureRv(f);
     // Vorhersage-Bilder: altes Bild stehen lassen, bis das neue fertig ist (max. 4 s)
     if (!f.rv) await Promise.race([ensureBs(f), new Promise(r => setTimeout(r, 4000))]);
+    await layerReady(f);
     if (my !== showSeq) return;
     idx = i;
     applyOpacity();
@@ -613,7 +657,7 @@
   }
   function label(f, override) {
     let sub = f.model ? (f.dwdLayer ? 'ICON-EU · +' : 'Modelle · +') + f.hour + ' h' : f.fc ? 'Radar-Vorhersage' : rel(f.ts);
-    if (f.fc && !f.model && !f.dwdLayer) sub = f.bsFailed || f.bsNone ? 'nicht verfügbar' : 'lädt …';
+    if (f.fc && !f.model && !f.dwdLayer && !f.bsUrl) sub = f.bsFailed || f.bsNone ? 'nicht verfügbar' : 'lädt …';
     $('.tlabel').innerHTML = timeStr(f.ts) + '<small class="' + (f.fc ? 'fc' : '') + '">' + (override || sub) + '</small>';
   }
   function rel(ts) { const m = Math.round((Date.now() - ts) / 6e4); return m <= 15 ? 'aktuell' : 'vor ' + (m >= 60 ? Math.floor(m / 60) + ' Std. ' + (m % 60 ? m % 60 + ' Min.' : '') : m + ' Min.'); }
@@ -924,7 +968,7 @@
     else lg.innerHTML = bar('leicht', ['#8ce696', '#2fb84a', '#1e9632', '#f0e040', '#ffa020', '#ff2a2a', '#c020b0'], 'stark');
   }
 
-  const api = { init, invalidate, setPlaces, setOptions, setMode, setTime, destroy() { stop(); clearTimeout(refreshT); if (map) map.remove(); map = null; },
+  const api = { init, noGl, invalidate, setPlaces, setOptions, setMode, setTime, destroy() { stop(); clearTimeout(refreshT); if (map) map.remove(); map = null; },
     get mode() { return mode; }, get map() { return map; }, get state() { return { idx, frames: frames.map(f => ({ t: new Date(f.ts).toISOString().slice(11, 16), fc: f.fc, model: !!f.model, rv: f.rvLayer, dwd: f.dwdLayer, bsF: !!f.bsFailed, bsNone: !!f.bsNone })) }; } };
   return api;
   }

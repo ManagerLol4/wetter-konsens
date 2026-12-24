@@ -1,7 +1,7 @@
 /* Wetter-Konsens – Service Worker: Offline-Start, Hintergrund-Prüfung, Benachrichtigungen */
 importScripts('core.js');
 
-const SHELL = 'wk-shell-v38';
+const SHELL = 'wk-shell-v39';
 const FILES = ['./', 'index.html', 'app.js', 'core.js', 'map.js', 'extras.js', 'extras.css', 'water.js', 'water.css', 'atmo.js', 'atmo.css', 'mapx.js', 'mapx.css', 'obs.js', 'pegel.js', 'diag.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge-96.png'];
 
 // Kartenbibliothek: groß und ändert sich fast nie, deshalb eigener Speicher, der neue App-Versionen überlebt

@@ -189,7 +189,7 @@
       WKMap.setOptions({ euOnly: !!S.settings.mapEuOnly, extended: has('mapx'), onQuad: openQuad });
       WKMap.init($('#mapWrap'), center, S.locs.map(l => ({ name: locName(l), lat: l.lat, lon: l.lon })), !!loc);
       mapReady = true;
-    } catch (e) { $('#mapWrap').innerHTML = '<div class="empty" style="color:#c9d1d8"><b style="color:#fff">Karten nicht geladen</b>Die Kartenbibliothek ist nicht erreichbar. Prüfe die Internetverbindung und öffne die Karten erneut.</div>'; }
+    } catch (e) { console.warn('Karte', e); $('#mapWrap').innerHTML = window.WKMap && /webgl/i.test(e && (e.message || e.type) || '') ? WKMap.noGl() : '<div class="empty" style="color:#c9d1d8"><b style="color:#fff">Karten nicht geladen</b>Die Kartenbibliothek ist nicht erreichbar. Prüfe die Internetverbindung und öffne die Karten erneut.</div>'; }
   }
 
   // Vierfach-Ansicht: vier Karten mit gleichem Ausschnitt, gemeinsame Zeit (nur Erweiterte Anzeige)
