@@ -245,6 +245,10 @@ nav.bottom .badge { position: absolute; top: 7px; left: calc(50% + 6px); backgro
 .map-modes button.on { background: var(--ink); color: var(--paper); }
 /* Zusatzebenen und Vierfach-Ansicht (Erweiterte Anzeige) */
 .map-sep { flex: none; width: 1px; margin: 6px 4px; background: var(--rule); }
+.map-modes button.gk { font-size: 13px; padding: 7px 9px; }
+.map-modes button.gk::before { content: "○ "; }
+.map-modes button.gk.on { background: none; color: var(--rain); }
+.map-modes button.gk.on::before { content: "● "; }
 .map-modes button.ov.on { background: var(--info-bg); color: var(--rain); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 #quadWrap { position: absolute; inset: 0; background: #24272d; display: flex; flex-direction: column; }
@@ -535,6 +539,7 @@ body.big .row .sub { font-size: 15px; }
 </script>
 <script src="core.js"></script>
 <script src="obs.js"></script>
+<script src="pegel.js"></script>
 <script src="extras.js"></script>
 <script src="app.js"></script>
 </body>

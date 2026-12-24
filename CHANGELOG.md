@@ -11,6 +11,18 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v33 – 24.12.2026 – ManagerLol4 (mit Claude)
+- **Pegel jetzt auch an Bächen und Flüssen** (275 Landespegel in NRW), bisher gab es nur Bundeswasserstraßen.
+- **Filter nach Gewässerart** im Bereich Umwelt und auf der Karte (dort neben „Pegel“, sobald die Ebene an ist): Bäche,
+  Flüsse, Bundeswasserstraßen, einzeln an- und abwählbar. Die Auswahl gilt für beide und wird gemerkt.
+- Liste im Umkreis von 30 km mit „Weitere anzeigen“, 7-Tage-Verlauf und Trend; Hinweis, wenn ein Informationswert
+  des Landes (1 bis 3) oder das mittlere Hochwasser erreicht ist.
+- Einteilung: Bach = „Bach“ im Namen oder Einzugsgebiet unter 100 km², sonst Fluss; Bundeswasserstraße = Pegel von PEGELONLINE.
+- Technik: neu `scripts/pegel.mjs` (Hochwasserportal NRW, im GitHub-Ablauf; schreibt `docs/data/pegel-nrw.json` und
+  `pegel-nrw-verlauf.json`, beide nicht im Repo, lokal einmal `node scripts/pegel.mjs` ausführen), neu `docs/pegel.js`
+  (`WKPegel`: Arten, Filter, Daten, Ereignis `wk-pegel`), `docs/water.js` (`loadWsv`, `loadNrw`), `docs/mapx.js`
+  (`filterGauges`), `docs/map.js` (`data-gk`-Knöpfe).
+
 ## v32 – 23.12.2026 – ManagerLol4 (mit Claude)
 - **Warnungen auf der Startseite mit × ausblenden** (Normal, Erweitert und Rentnermodus). Bleibt auch nach dem Neustart weg.
   Unter „Warnungen“ steht sie weiter, dort mit „Wieder anzeigen“. Neue Warnungen, vom DWD neu herausgegebene Fassungen

@@ -64,7 +64,8 @@
   function modesHtml() {
     if (copt.compact) return '<label class="map-sel"><span class="sr">Kartenart</span><select>' + modeList().map(m => '<option value="' + m.id + '"' + (m.id === mode ? ' selected' : '') + '>' + m.label + '</option>').join('') + '</select></label>';
     return modeList().map(m => '<button data-mode="' + m.id + '"' + (m.id === mode ? ' class="on"' : '') + '>' + m.label + '</button>').join('') +
-      (opts.extended ? '<span class="map-sep"></span>' + OVERLAYS.map(o => '<button data-ov="' + o.id + '" aria-pressed="' + ovOn.has(o.id) + '"' + (ovOn.has(o.id) ? ' class="ov on"' : ' class="ov"') + '>' + o.label + '</button>').join('') +
+      (opts.extended ? '<span class="map-sep"></span>' + OVERLAYS.map(o => '<button data-ov="' + o.id + '" aria-pressed="' + ovOn.has(o.id) + '"' + (ovOn.has(o.id) ? ' class="ov on"' : ' class="ov"') + '>' + o.label + '</button>' +
+        (o.id === 'gauges' && ovOn.has('gauges') && window.WKPegel ? WKPegel.KINDS.map(([k, l]) => '<button data-gk="' + k + '" aria-pressed="' + WKPegel.has(k) + '" class="gk' + (WKPegel.has(k) ? ' on' : '') + '">' + l + '</button>').join('') : '')).join('') +
         '<span class="map-sep"></span><button data-quad>Vierfach</button>' : '');
   }
   function renderModes() { const m = el && el.querySelector('.map-modes'); if (m) m.innerHTML = modesHtml(); }
@@ -84,7 +85,7 @@
       attributionControl: false, dragRotate: false, pitchWithRotate: false, maxZoom: 11, minZoom: 2,
     });
     map.touchZoomRotate.disableRotation();
-    if (!copt.compact) map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Wetter: DWD, RainViewer, EUMETSAT, Open-Meteo, WSV, Sensor.Community (ODbL)' }), 'bottom-left');
+    if (!copt.compact) map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Wetter: DWD, RainViewer, EUMETSAT, Open-Meteo, WSV, LANUK NRW, Sensor.Community (ODbL)' }), 'bottom-left');
     map.on('load', () => {
       const at = el.querySelector('.maplibregl-ctrl-attrib');
       if (at) at.classList.remove('maplibregl-compact-show');
@@ -101,11 +102,13 @@
     const mm = el.querySelector('.map-modes');
     mm.onclick = e => {
       const b = e.target.closest('[data-mode]'); if (b) return setMode(b.dataset.mode);
+      const g = e.target.closest('[data-gk]'); if (g) return WKPegel.toggle(g.dataset.gk);
       const o = e.target.closest('[data-ov]'); if (o) return toggleOverlay(o.dataset.ov);
       if (e.target.closest('[data-quad]') && opts.onQuad) opts.onQuad();
     };
     mm.onchange = e => { if (e.target.tagName === 'SELECT') setMode(e.target.value); };
     if (!copt.compact) {
+      window.addEventListener('wk-pegel', renderModes);
       $('.map-home').onclick = () => viewAround(init.center, true);
       // Ort-Knopf immer knapp über dem Panel halten (Panel-Höhe ändert sich je nach Text)
       const pn = el.querySelector('.map-panel'), hb = el.querySelector('.map-home'); const place = () => { hb.style.bottom = (el.clientHeight - pn.offsetTop + 12) + 'px'; }; place(); if (window.ResizeObserver) new ResizeObserver(place).observe(pn);
@@ -624,6 +627,7 @@
     const on = !ovOn.has(id);
     on ? ovOn.add(id) : ovOn.delete(id);
     el.querySelectorAll('[data-ov="' + id + '"]').forEach(b => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    if (id === 'gauges' && !copt.compact) renderModes(); // Filter nach Gewässerart ein-/ausblenden
     applyOverlay(id, on).then(() => { if (id === 'flood' && on && window.WKMapX && WKMapX.FLOOD_NOTE) note(WKMapX.FLOOD_NOTE); });
   }
   async function applyOverlay(id, on) {

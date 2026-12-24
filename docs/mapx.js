@@ -93,6 +93,16 @@
 
   // ---------- Daten für Overlays ----------
   const loadGauges = () => cached('gauges', async () => {
+    const [a, b] = await Promise.allSettled([loadWsv(), loadNrw()]);
+    if (a.status !== 'fulfilled' && b.status !== 'fulfilled') throw a.reason;
+    const wsv = a.value || [], near = (p, q) => Math.abs(p[0] - q[0]) < 0.004 && Math.abs(p[1] - q[1]) < 0.003;
+    // dieselbe Messstelle in beiden Quellen: PEGELONLINE behalten
+    const own = (b.value || []).filter(f => !wsv.some(w => w.properties.water === f.properties.water && near(w.geometry.coordinates, f.geometry.coordinates)));
+    return { type: 'FeatureCollection', features: wsv.concat(own) };
+  });
+  const loadNrw = async () => (await WKPegel.nrw()).map(s => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lo, s.la] },
+    properties: { k: s.k, water: s.w, name: s.n, v: s.v, unit: 'cm', lab: s.v + ' cm', st: s.st, ts: s.ts, d: s.d, dh: s.dh } }));
+  const loadWsv = async () => {
     const d = await getJson('https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json?includeTimeseries=true&includeCurrentMeasurement=true&timeseries=W');
     const features = [];
     for (const s of d) {
@@ -100,10 +110,17 @@
       if (s.longitude == null || s.latitude == null || !m || m.value == null) continue;
       const unit = ts.unit || 'cm';
       features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.longitude, s.latitude] },
-        properties: { water: tc(s.water && s.water.longname), name: tc(s.longname), v: m.value, unit, lab: Math.round(m.value) + ' ' + unit, st: m.stateMnwMhw || 'unknown', ts: m.timestamp } });
+        properties: { k: 'wsv', water: tc(s.water && s.water.longname), name: tc(s.longname), v: m.value, unit, lab: Math.round(m.value) + ' ' + unit, st: m.stateMnwMhw || 'unknown', ts: m.timestamp } });
     }
-    return { type: 'FeatureCollection', features };
-  });
+    return features;
+  };
+  // Filter nach Gewässerart (pegel.js) auf allen Karten mit eingeschalteten Pegeln
+  const gaugeMaps = new Set();
+  function filterGauges(map) {
+    if (!window.WKPegel) return;
+    for (const id of ['mx-gauges', 'mx-gauges-lab']) if (map.getLayer(id)) map.setFilter(id, ['in', ['get', 'k'], ['literal', WKPegel.kinds()]]);
+  }
+  window.addEventListener('wk-pegel', () => { for (const m of gaugeMaps) { if (m._removed) gaugeMaps.delete(m); else filterGauges(m); } });
   const loadDams = () => cached('dams', async () => {
     const d = await getJson('data/talsperren.json');
     const features = (d.reservoirs || []).filter(r => r.lat != null && r.lon != null).map(r => {
@@ -125,11 +142,13 @@
 
   // ---------- Popups ----------
   const STATE = { low: 'niedrig, unter mittlerem Niedrigwasser', normal: 'normal', high: 'hoch, über mittlerem Hochwasser',
-    unknown: 'keine Einstufung', 'out-dated': 'Messwert veraltet', commented: 'Wert mit Anmerkung' };
+    unknown: 'keine Einstufung', 'out-dated': 'Messwert veraltet', commented: 'Wert mit Anmerkung',
+    info1: 'Informationswert 1 erreicht', info2: 'Informationswert 2 erreicht', info3: 'Informationswert 3 erreicht' };
   const row = (k, v) => '<div class="mx-r"><span>' + esc(k) + '</span><b>' + v + '</b></div>';
   function gaugePop(p) {
     return '<div class="mx-h">' + esc(p.water) + '</div><div class="mx-s">' + esc(p.name) + '</div>' +
-      row('Wasserstand', esc(fmt(+p.v)) + ' ' + esc(p.unit)) + row('Einstufung', esc(STATE[p.st] || STATE.unknown)) + row('Gemessen', esc(when(p.ts)));
+      (window.WKPegel ? row('Art', esc(WKPegel.ONE[p.k])) : '') + row('Wasserstand', esc(fmt(+p.v)) + ' ' + esc(p.unit)) +
+      (p.d != null ? row('Trend', (+p.d > 0 ? '+' : +p.d < 0 ? '−' : '±') + esc(fmt(Math.abs(+p.d))) + ' cm in ' + esc(p.dh) + ' Std.') : '') + row('Einstufung', esc(STATE[p.st] || STATE.unknown)) + row('Gemessen', esc(when(p.ts)));
   }
   function damPop(p) {
     const has = +p.pc >= 0;
@@ -153,9 +172,9 @@
       load: loadGauges, pop: gaugePop, err: 'Pegeldaten gerade nicht erreichbar. Bitte später erneut einschalten.',
       layers: () => [
         { id: 'mx-gauges', type: 'circle', paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, ['match', ['get', 'st'], ['low', 'normal', 'high'], 3.5, 2.5], 10, ['match', ['get', 'st'], ['low', 'normal', 'high'], 7, 5]],
-          'circle-color': ['match', ['get', 'st'], 'high', '#ff6b6b', 'normal', '#6c9cff', 'low', '#a3abb6', '#5d6570'],
-          'circle-opacity': ['match', ['get', 'st'], ['low', 'normal', 'high'], 0.95, 0.7],
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, ['match', ['get', 'st'], ['unknown', 'out-dated', 'commented'], 2.5, 3.5], 10, ['match', ['get', 'st'], ['unknown', 'out-dated', 'commented'], 5, 7]],
+          'circle-color': ['match', ['get', 'st'], ['high', 'info1', 'info2', 'info3'], '#ff6b6b', 'normal', '#6c9cff', 'low', '#a3abb6', '#5d6570'],
+          'circle-opacity': ['match', ['get', 'st'], ['unknown', 'out-dated', 'commented'], 0.7, 0.95],
           'circle-stroke-color': '#15181d', 'circle-stroke-width': 1 } },
         { id: 'mx-gauges-lab', type: 'symbol', minzoom: 8,
           layout: { 'text-field': ['get', 'lab'], 'text-font': FONT, 'text-size': 11, 'text-offset': [0, 0.9], 'text-anchor': 'top', 'text-padding': 4 },
@@ -198,6 +217,7 @@
     if (h && h.popup) h.popup.remove();
     for (const l of DEF[name].layers()) if (map.getLayer(l.id)) map.removeLayer(l.id);
     if (map.getSource(id)) map.removeSource(id);
+    if (name === 'gauges') gaugeMaps.delete(map);
   }
 
   function add(map, name, data, before) {
@@ -206,6 +226,7 @@
     if (map.getSource(id)) map.getSource(id).setData(data);
     else map.addSource(id, { type: 'geojson', data });
     for (const l of def.layers()) if (!map.getLayer(l.id)) map.addLayer(Object.assign({ source: id }, l), bf);
+    if (name === 'gauges') { gaugeMaps.add(map); filterGauges(map); }
     if (st.h[name]) return;
     const h = {};
     h.click = e => {
