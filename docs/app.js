@@ -29,7 +29,7 @@
   const FEATS = [
     ['env', 'Bereich Umwelt', 'Eigener Reiter mit Pegeln, Abflussvorhersage, Talsperren, Luftqualität, Pollen und Wahrscheinlichkeiten'],
     ['models', 'Modellvergleich', 'Lieblingsmodelle, alle Modelle als Linien, Werte jeder Quelle pro Stunde und Liste der Quellen'],
-    ['mapx', 'Karten-Extras', 'Wind, Satellit, Warngebiete, Messstationen, Pegel, Talsperren, Überflutungsflächen und Vierfach-Ansicht'],
+    ['mapx', 'Karten-Extras', 'Blitze, Satellit, Warngebiete, Messstationen, Pegel, Talsperren, Überflutungsflächen und Vierfach-Ansicht'],
     ['tune', 'Feineinstellungen', 'Warnschwellen, Wetterquellen einzeln abschalten, Regenradar-Prognose und Kachelmannwetter-Links'],
   ];
   // „Leicht lesbar“ (big): große Schrift, nur das Wichtigste, keine Zusatzfunktionen
@@ -543,15 +543,17 @@
     return envLib;
   }
   const envData = {};
+  window.addEventListener('wk-env-reload', () => { for (const k of Object.keys(envData)) if (k.startsWith('water')) delete envData[k]; if (S.view === 'env') renderEnv(); });
   async function renderEnv() {
     const v = $('#view-env'), loc = S.locs.find(l => l.id === S.active);
     if (!loc) { v.innerHTML = '<div class="ph"><h1>Umwelt</h1><p>Füge zuerst unter Orte einen Ort hinzu.</p></div>'; return; }
     const l = { id: loc.id, name: locName(loc), lat: loc.lat, lon: loc.lon };
+    const ek = '|' + loc.id + '|' + loc.lat + ',' + loc.lon; // mit Position: „Standort“ wandert
     await loadEnvLib();
     const mods = [['water', window.WKWater], ['atmo', window.WKAtmo]];
     const col = (key, mod) => {
       if (!mod) return '<p class="muted">Dieser Teil konnte nicht geladen werden. Prüfe die Internetverbindung.</p>';
-      try { return mod.html(envData[key + l.id] || null, l); } catch (e) { console.warn(key, e); return '<p class="muted">Dieser Teil ist gerade nicht verfügbar.</p>'; }
+      try { return mod.html(envData[key + ek] || null, l); } catch (e) { console.warn(key, e); return '<p class="muted">Dieser Teil ist gerade nicht verfügbar.</p>'; }
     };
     const draw = () => {
       if (S.view !== 'env' || S.active !== loc.id) return;
@@ -561,8 +563,8 @@
     };
     draw();
     for (const [key, mod] of mods) {
-      if (!mod || envData[key + l.id]) continue;
-      mod.load(l).then(d => { envData[key + l.id] = d; setTimeout(() => { delete envData[key + l.id]; }, 15 * 60e3); draw(); }).catch(e => console.warn(key, e));
+      if (!mod || envData[key + ek]) continue;
+      mod.load(l).then(d => { envData[key + ek] = d; setTimeout(() => { delete envData[key + ek]; }, d && d.retry ? 60e3 : 15 * 60e3); draw(); }).catch(e => console.warn(key, e));
     }
   }
 

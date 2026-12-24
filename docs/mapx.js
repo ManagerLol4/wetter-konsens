@@ -18,7 +18,15 @@
     p.catch(() => { if (cache.get(key) && cache.get(key).p === p) cache.delete(key); });
     return p;
   }
-  const getJson = async url => { const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
+  // Abruf mit Zeitlimit (auch für den Inhalt): eine hängende Quelle darf den Rest nicht aufhalten
+  async function getJson(url, opt, ms) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms || 12000);
+    try {
+      const r = await fetch(url, Object.assign({}, opt, { signal: ctl.signal }));
+      if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+      return await r.json();
+    } finally { clearTimeout(t); }
+  }
   const getText = async url => { const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); };
 
   // ---------- Zeit ----------
@@ -93,6 +101,7 @@
 
   // ---------- Daten für Overlays ----------
   const loadGauges = () => cached('gauges', async () => {
+    if (window.WKPegel) WKPegel.warm();
     const [a] = await Promise.allSettled([loadWsv()]), wsv = a.value || [];
     const [b] = await Promise.allSettled([loadLand(wsv.map(f => ({ w: f.properties.water, lo: f.geometry.coordinates[0], la: f.geometry.coordinates[1] })))]);
     if (a.status !== 'fulfilled' && b.status !== 'fulfilled') throw a.reason;

@@ -17,8 +17,8 @@
   const MODES = [
     { id: 'radar', label: 'Regenradar' },
     { id: 'temp', label: 'Temperatur' },
-    { id: 'wind', label: 'Wind', ext: true },
-    { id: 'lightning', label: 'Blitze' },
+    { id: 'wind', label: 'Wind' },
+    { id: 'lightning', label: 'Blitze', ext: true },
     { id: 'sat', label: 'Satellit', ext: true },
     { id: 'warn', label: 'Warngebiete', ext: true },
   ];
@@ -27,6 +27,7 @@
 
   let map, el, mode = copt.mode || 'radar', frames = [], idx = -1, timer = null, owned = [], hour = 0, refreshT = null, gridReq = 0;
   let BEFORE = null, PLACEBEFORE = null; // Wetter-Ebenen vor den Grenzen, Pegel/Talsperren vor den Ortsnamen
+  let mapReady = false; // Grundkarte da? (isStyleLoaded() ist auch bei jedem nachladenden Bild kurz false)
   let lastGrid = null, PLACES = null; const ovOn = new Set();
   const $ = s => el.querySelector(s);
 
@@ -87,6 +88,7 @@
     map.touchZoomRotate.disableRotation();
     if (!copt.compact) map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Wetter: DWD, RainViewer, EUMETSAT, Open-Meteo, WSV, <a href="https://www.hochwasserzentralen.de" target="_blank" rel="noopener">www.hochwasserzentralen.de</a>, Sensor.Community (ODbL)' }), 'bottom-left');
     map.on('load', () => {
+      mapReady = true;
       const at = el.querySelector('.maplibregl-ctrl-attrib');
       if (at) at.classList.remove('maplibregl-compact-show');
       styleBase();
@@ -349,7 +351,7 @@
     const hourStart = Math.floor(now / 36e5) * 36e5, lastFc = frames[frames.length - 1].ts;
     for (let h = 1; h <= 48; h += h < 12 ? 1 : 3) { const ts = hourStart + h * 36e5; if (ts > lastFc + 20 * 6e4) frames.push({ ts, fc: true, model: true, hour: h }); }
     setupRange(frames.length, frames.reduce((b, f, i) => f.fc ? b : i, 0));
-    note('Bis jetzt: gemessenes Radar (weltweit RainViewer, über Deutschland genauer vom DWD). Danach knapp 2 Std. DWD-Radarvorhersage für Deutschland, anschließend bis 48 Std. das DWD-Modell ICON-EU für Europa (ca. 7 km). Wo das fehlt: Durchschnitt aus 6 Wettermodellen.');
+    radarNote();
     loadGrid(); // Modell-Durchschnitt als Ersatz, falls ICON-EU fehlt oder noch lädt
     preloadBs();
     preloadEu();
@@ -428,6 +430,7 @@
     if (ext !== opts.extended && el) {
       if (!opts.extended) { for (const id of [...ovOn]) { ovOn.delete(id); applyOverlay(id, false); } if (MODES.find(m => m.id === mode).ext) setMode('radar'); }
       renderModes();
+      if (mode === 'radar' && map && frames.length) radarNote(); else gridNote(); // kurzer bzw. ausführlicher Hinweis
     }
   }
   // Vierfach-Ansicht: Zeitpunkt von außen setzen (nächstes vorhandenes Bild bzw. Modellstunde)
@@ -631,9 +634,11 @@
     applyOverlay(id, on).then(() => { if (id === 'flood' && on && window.WKMapX && WKMapX.FLOOD_NOTE) note(WKMapX.FLOOD_NOTE); });
   }
   async function applyOverlay(id, on) {
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map || !mapReady) return; // beim Start holt „load“ die eingeschalteten Ebenen nach
     await loadMapX();
-    if (window.WKMapX) try { await WKMapX.setOverlay(map, id, on, PLACEBEFORE); } catch (e) { console.warn('overlay', e); }
+    let err = window.WKMapX ? null : 'Diese Ebene konnte nicht geladen werden. Prüfe die Internetverbindung.';
+    if (window.WKMapX) try { const r = await WKMapX.setOverlay(map, id, on, PLACEBEFORE); err = r && r.error; } catch (e) { console.warn('overlay', e); err = 'Diese Ebene konnte nicht angezeigt werden: ' + e.message; }
+    if (err && on && ovOn.has(id)) note(err);
   }
 
   // ---------- Blitze ----------
@@ -727,8 +732,9 @@
     if (failed && (mode === 'temp' || mode === 'wind')) note('Ein Teil der Modelldaten fehlt gerade (' + failed.message + '). Bitte gleich nochmal versuchen.');
     else gridNote();
   }
-  function gridNote() { if (mode === 'temp') noteTemp(); else if (mode === 'wind') note('Wind in 10 m Höhe, Durchschnitt aus ICON (DWD), ECMWF und GFS. Pfeile zeigen, wohin der Wind weht, die Zahl ist die Geschwindigkeit in km/h. Regler = Stunden ab jetzt.'); }
-  const noteTemp = () => note('Durchschnitt aus ' + GRID_MODELS.length + ' Modellen: ICON (DWD), ECMWF, GFS, GEM, Météo-France, UK Met Office · Regler = Stunden ab jetzt.');
+  const radarNote = () => note(!opts.extended ? 'Bis jetzt gemessen, danach Vorhersage.' : 'Bis jetzt: gemessenes Radar (weltweit RainViewer, über Deutschland genauer vom DWD). Danach knapp 2 Std. DWD-Radarvorhersage für Deutschland, anschließend bis 48 Std. das DWD-Modell ICON-EU für Europa (ca. 7 km). Wo das fehlt: Durchschnitt aus 6 Wettermodellen.');
+  function gridNote() { if (mode === 'temp') noteTemp(); else if (mode === 'wind') note(!opts.extended ? 'Pfeile zeigen, wohin der Wind weht. Zahlen in km/h.' : 'Wind in 10 m Höhe, Durchschnitt aus ICON (DWD), ECMWF und GFS. Pfeile zeigen, wohin der Wind weht, die Zahl ist die Geschwindigkeit in km/h. Regler = Stunden ab jetzt.'); }
+  const noteTemp = () => note(!opts.extended ? 'Temperatur in °C, Durchschnitt aus ' + GRID_MODELS.length + ' Wettermodellen.' : 'Durchschnitt aus ' + GRID_MODELS.length + ' Modellen: ICON (DWD), ECMWF, GFS, GEM, Météo-France, UK Met Office · Regler = Stunden ab jetzt.');
   function reduce(h) {
     const start = Math.floor(Date.now() / 36e5) * 3600;
     const i0 = Math.max(0, h.time.findIndex(t => t >= start));

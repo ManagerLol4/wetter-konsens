@@ -14,11 +14,15 @@
   const bound = new WeakSet();
 
   // ---------- Hilfen ----------
-  const getJson = async (url, opt) => {
-    const r = await fetch(url, opt);
-    if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
-    return r.json();
-  };
+  // Abruf mit Zeitlimit (auch für den Inhalt): eine hängende Quelle darf den Rest nicht aufhalten
+  async function getJson(url, opt, ms) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms || 12000);
+    try {
+      const r = await fetch(url, Object.assign({}, opt, { signal: ctl.signal }));
+      if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+      return await r.json();
+    } finally { clearTimeout(t); }
+  }
   function km(lat1, lon1, lat2, lon2) {
     const R = 6371, rad = Math.PI / 180, dLa = (lat2 - lat1) * rad, dLo = (lon2 - lon1) * rad;
     const a = Math.sin(dLa / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLo / 2) ** 2;
@@ -34,22 +38,29 @@
   const SPIN = '<svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3 M19.5 4.5v4.2h-4.2"/></svg>';
 
   // ---------- Laden ----------
+  const keyOf = loc => (loc.id != null ? loc.id + '|' : '') + (+loc.lat).toFixed(3) + ',' + (+loc.lon).toFixed(3); // mit Position: „Standort“ wandert
+  const part = new Map(); // Ort → bereits geladene Teile, damit jeder Abschnitt sofort erscheint
   function load(loc) {
-    const key = loc.id != null ? String(loc.id) : loc.lat.toFixed(3) + ',' + loc.lon.toFixed(3);
+    const key = keyOf(loc);
     const c = cache.get(key);
     if (c && Date.now() - c.t < TTL) return c.p;
-    const p = Promise.allSettled([loadGauges(loc), loadFlood(loc), loadDams(loc)]).then(([g, f, d]) => ({
-      fetched: Date.now(),
-      gauges: g.status === 'fulfilled' ? g.value : { ok: false },
-      flood: f.status === 'fulfilled' ? f.value : { ok: false },
-      dams: d.status === 'fulfilled' ? d.value : { ok: false },
-    }));
-    cache.set(key, { t: Date.now(), p });
-    return p;
+    const data = {}; part.set(key, data);
+    const one = (name, fn) => fn(loc).catch(e => { console.warn('Wasser', name, e); return { ok: false }; }).then(v => { data[name] = v; if (rerenderFn) rerenderFn(); });
+    const entry = { t: Date.now() };
+    entry.p = Promise.all([one('gauges', loadGauges), one('flood', loadFlood), one('dams', loadDams)]).then(() => {
+      data.fetched = Date.now();
+      const g = data.gauges;
+      data.retry = !g.ok || !g.wsvOk || !g.landOk || (!data.flood.ok && !data.flood.empty);
+      if (data.retry) entry.t = Date.now() - TTL + 60e3; // Fehlschläge nicht 15 Min. lang merken
+      return data;
+    });
+    cache.set(key, entry);
+    return entry.p;
   }
 
   // Bundeswasserstraßen (PEGELONLINE) und Pegel der Länder; eine Quelle darf ausfallen
   async function loadGauges(loc) {
+    if (window.WKPegel) WKPegel.warm(); // Länderdaten gleichzeitig holen
     const [a] = await Promise.allSettled([loadWsv(loc)]);
     const wsv = a.status === 'fulfilled' ? a.value : { radius: 30, all: [], list: [] };
     const [b] = await Promise.allSettled([loadLand(loc, wsv.all)]), land = b.status === 'fulfilled' ? b.value : { list: [] };
@@ -159,22 +170,25 @@
 
   // ---------- Darstellung ----------
   function html(data, loc) {
-    if (!data) return '<section class="sec wt"><div class="sec-h"><h2>Wasser</h2><span>' + esc(loc && loc.name ? loc.name : '') + '</span></div>' +
+    data = data || (loc && part.get(keyOf(loc)));
+    if (!data || !(data.gauges || data.flood || data.dams)) return '<section class="sec wt"><div class="sec-h"><h2>Wasser</h2><span>' + esc(loc && loc.name ? loc.name : '') + '</span></div>' +
       '<div class="wt-load"><span class="spin">' + SPIN + '</span>Lade Pegel, Abflussvorhersage und Talsperren …</div></section>';
-    return gaugesHtml(data.gauges) + floodHtml(data.flood) + damsHtml(data.dams);
+    const wait = (name, h) => '<section class="sec wt"><div class="sec-h"><h2>' + h + '</h2></div><div class="wt-load"><span class="spin">' + SPIN + '</span>Lädt …</div></section>';
+    return (data.gauges ? gaugesHtml(data.gauges) : wait('gauges', 'Pegel in der Nähe')) + (data.flood ? floodHtml(data.flood) : wait('flood', 'Abflussvorhersage')) + (data.dams ? damsHtml(data.dams) : '');
   }
 
   const STATE = { low: ['Niedrigwasser', 'low'], normal: ['normal', 'norm'], high: ['Hochwasser', 'high'], 'out-dated': ['Messwert veraltet', 'old'],
     info1: ['Informationswert 1 erreicht', 'high'], info2: ['Informationswert 2 erreicht', 'high'], info3: ['Informationswert 3 erreicht', 'high'] };
 
+  const RETRY = '<button class="wt-more" data-wt-retry>Noch einmal versuchen</button>';
   function gaugesHtml(g) {
     const head = '<section class="sec wt"><div class="sec-h"><h2>Pegel in der Nähe</h2><span>antippen für Verlauf</span></div>';
     const note = '<p class="wt-note">Bundeswasserstraßen: PEGELONLINE (WSV). Bäche und Flüsse: Datenquelle <a href="https://www.hochwasserzentralen.de" target="_blank" rel="noopener">www.hochwasserzentralen.de</a>' + (g && g.updated ? ', Stand ' + new Date(g.updated).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '') + '. Dort gibt es nur die Hochwasserlage, den Messwert zeigt der Link beim Land. In NRW mit Wasserstand vom <a href="https://www.hochwasserportal.nrw" target="_blank" rel="noopener">Hochwasserportal NRW</a> (LANUK), wenn verfügbar. Ungeprüfte Rohdaten.</p>';
-    if (!g || !g.ok) return head + '<p class="wt-msg">Pegeldaten gerade nicht erreichbar. Bitte später noch einmal aktualisieren.</p></section>';
+    if (!g || !g.ok) return head + '<p class="wt-msg">Pegeldaten gerade nicht erreichbar.</p>' + RETRY + '</section>';
     const P = window.WKPegel, cnt = k => g.list.filter(s => s.k === k).length;
     const chips = P ? '<div class="wt-chips" role="group" aria-label="Gewässerarten">' + P.KINDS.map(([k, l]) =>
       '<button data-wt-k="' + k + '" aria-pressed="' + P.has(k) + '"' + (P.has(k) ? ' class="on"' : '') + '>' + l + ' <small>' + cnt(k) + '</small></button>').join('') + '</div>' : '';
-    const miss = (g.wsvOk ? '' : '<p class="wt-msg">Bundeswasserstraßen gerade nicht erreichbar.</p>') + (g.landOk ? '' : '<p class="wt-msg">Bäche und Flüsse gerade nicht erreichbar.</p>');
+    const miss = (g.wsvOk ? '' : '<p class="wt-msg">Bundeswasserstraßen gerade nicht erreichbar.</p>') + (g.landOk ? '' : '<p class="wt-msg">Bäche und Flüsse gerade nicht erreichbar.</p>') + (g.wsvOk && g.landOk ? '' : RETRY);
     const hits = g.list.filter(s => !P || P.has(s.k));
     if (!hits.length) return head + chips + miss + '<p class="wt-msg">' + (P && !P.kinds().length ? 'Wähle oben mindestens eine Gewässerart aus.' : 'Für diese Auswahl gibt es in der Nähe keinen Pegel.') + '</p>' + note + '</section>';
     const rows = hits.slice(0, limit).map(s => {
@@ -325,6 +339,7 @@
     if (!rootEl || bound.has(rootEl)) return;
     bound.add(rootEl);
     rootEl.addEventListener('click', ev => {
+      if (ev.target.closest('[data-wt-retry]')) { cache.clear(); part.clear(); window.dispatchEvent(new Event('wk-env-reload')); return; }
       const k = ev.target.closest('[data-wt-k]');
       if (k) { WKPegel.toggle(k.getAttribute('data-wt-k')); limit = STEP; if (rerenderFn) rerenderFn(); return; }
       if (ev.target.closest('[data-wt-more]')) { limit += 12; if (rerenderFn) rerenderFn(); return; }

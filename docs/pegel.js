@@ -20,12 +20,23 @@
 
   // am PC (localhost) die Dateien aus docs/data/, falls dort welche liegen (wk_pegel.py --lokal)
   const SRC = 'https://raw.githubusercontent.com/ManagerLol4/wetter-konsens/pegel-daten/';
-  const grab = u => fetch(u + '?t=' + Math.floor(Date.now() / TTL)).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+  // Abruf mit Zeitlimit (auch für den Inhalt): eine hängende Quelle darf den Rest nicht aufhalten
+  async function getJson(url, opt, ms) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms || 12000);
+    try {
+      const r = await fetch(url, Object.assign({}, opt, { signal: ctl.signal }));
+      if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+      return await r.json();
+    } finally { clearTimeout(t); }
+  }
+  const grab = (u, ms) => getJson(u + '?t=' + Math.floor(Date.now() / TTL), null, ms);
   const cache = {};
   function json(file) {
     const c = cache[file];
     if (c && Date.now() - c.t < TTL) return c.p;
-    const p = location.hostname === 'localhost' ? grab('data/' + file).catch(() => grab(SRC + file)) : grab(SRC + file);
+    const p = location.hostname === 'localhost' ? grab('data/' + file).catch(() => grab(SRC + file)) :
+      // klappt der direkte Weg nicht (manche Netze), die Kopie nehmen, die der GitHub-Ablauf neben die App legt
+      grab(SRC + file, 6000).catch(() => grab('data/' + file));
     cache[file] = { t: Date.now(), p };
     p.catch(() => { delete cache[file]; });
     return p;
@@ -49,7 +60,7 @@
   let lhpC = null;
   function lhp() {
     if (lhpC && Date.now() - lhpC.t < TTL) return lhpC.p;
-    const p = fetch('https://api.hochwasserzentralen.de/public/v1/data/stations').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(j => ({
+    const p = getJson('https://api.hochwasserzentralen.de/public/v1/data/stations', null, 15000).then(j => ({
       updated: Date.parse(j.updated),
       s: (j.features || []).filter(f => f.geometry && f.properties).map(f => {
         const q = f.properties, c = q.lhpClass;
@@ -62,6 +73,7 @@
     p.catch(() => { lhpC = null; });
     return p;
   }
+  const warm = () => { lhp().catch(() => {}); nrw().catch(() => {}); };
   const km = (a, b) => Math.hypot((a.la - b.la) * 111.2, (a.lo - b.lo) * 111.2 * Math.cos(a.la * Math.PI / 180));
   // alle Landespegel; wsv = Pegel von PEGELONLINE, die nicht doppelt erscheinen sollen
   async function land(wsv) {
@@ -80,5 +92,5 @@
     return a.map((v, i) => [(j.end - a.length + 1 + i) * 36e5, v]).filter(p => p[1] != null);
   }
 
-  window.WKPegel = { KINDS, ONE, has: k => on.has(k), kinds: () => [...on], toggle, nrw, land, history };
+  window.WKPegel = { KINDS, ONE, has: k => on.has(k), kinds: () => [...on], toggle, nrw, land, warm, history };
 })();

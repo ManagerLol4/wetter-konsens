@@ -11,6 +11,17 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v36 – 24.12.2026 – ManagerLol4 (mit Claude)
+- **Pegel laden zuverlässiger**: Hing eine einzige Quelle, blieb der ganze Wasser-Bereich bei „Lade Pegel …“ stehen. Jetzt hat
+  jeder Abruf ein Zeitlimit, jeder Abschnitt erscheint, sobald er da ist, und bei Ausfall gibt es **Noch einmal versuchen**.
+- **Pegel und andere Punkte auf der Karte** erscheinen auch, wenn man sie antippt, während die Karte noch lädt (bisher passierte
+  dann nichts). Geht etwas schief, steht es unten im Hinweistext.
+- **Karte im normalen Modus und Rentnermodus**: nur noch Regenradar, Temperatur und Wind, dazu kurze Hinweistexte.
+  Blitze gehören jetzt zu den Karten-Extras bzw. zum erweiterten Modus.
+- Technik: `docs/water.js` (`part`, `getJson` mit Zeitlimit, `data-wt-retry`), `docs/pegel.js` (Ersatzweg `data/pegel-nrw*.json`, `warm`),
+  `docs/map.js` (`mapReady` statt `isStyleLoaded()`, `radarNote`), `docs/app.js` (`wk-env-reload`), `.github/workflows/pages.yml`
+  (kopiert den Zweig `pegel-daten` neben die App).
+
 ## v35 – 24.12.2026 – ManagerLol4 (mit Claude)
 - **Einstellungen aufklappbar**: Zusatzfunktionen, Benachrichtigungen, Schwellen, Karte, Wetterquellen (17) und Kachelmannwetter
   sind jetzt Zeilen zum Auf- und Zuklappen. Zugeklappt steht der Stand daneben (z. B. „16 von 17 eingeschaltet“), offen/zu wird
