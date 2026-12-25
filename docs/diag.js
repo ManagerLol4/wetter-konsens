@@ -10,6 +10,7 @@
     ['Radar weltweit (RainViewer)', 'https://api.rainviewer.com/public/weather-maps.json'],
     ['Pegel Bund (PEGELONLINE)', 'https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json?ids=KOBLENZ'],
     ['Pegel Länder (Hochwasserzentralen)', 'https://api.hochwasserzentralen.de/public/v1/data/stations'],
+    ['Wasserstände Länder (GitHub)', 'https://raw.githubusercontent.com/ManagerLol4/wetter-konsens/pegel-daten/pegel.json'],
   ];
   const esc = s => String(s).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
   const sec = ms => (ms / 1000).toFixed(1).replace('.', ',') + ' s';

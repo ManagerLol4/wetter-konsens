@@ -11,6 +11,17 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v40 – 25.12.2026 – ManagerLol4 (mit Claude)
+- **Wasserstände in cm an Bächen und Flüssen** in elf Bundesländern (rund 1800 Pegel, davon gut 350 an Bächen): Nordrhein-Westfalen,
+  Rheinland-Pfalz (mit Saarland), Hessen, Baden-Württemberg, Bayern, Niedersachsen, Schleswig-Holstein, Sachsen, Thüringen, Sachsen-Anhalt,
+  Brandenburg. In Liste und Karte mit Trend und Verlauf, in NRW zusätzlich mit mittlerem Niedrig-/Hochwasser und Informationswerten.
+- Verlauf: NRW sofort 7 Tage, Rheinland-Pfalz 2 Tage, die anderen Länder ab dem ersten Abruf (nach einer Woche vollständig).
+- Fällt der Abruf aus (älter als 6 Stunden) oder fehlt ein Land, steht dort wie bisher nur die Hochwasserlage.
+- Technik: neu `homeassistant/wk_pegel.py` und `homeassistant/wetter_konsens_pegel.yaml` (Home Assistant beim Repo-Besitzer, alle 15 Min.,
+  schreibt `pegel.json` und `verlauf-<land>.json` in den Zweig `pegel-daten`, immer nur ein Commit, bitte nicht in main übernehmen).
+  Je Land eine Funktion in `SOURCES`, Koordinaten notfalls vom LHP. `docs/pegel.js` (`levels`, `land`, `history`, `PORTAL`), `docs/water.js`,
+  `docs/mapx.js`, `docs/diag.js`. Test am PC: `py homeassistant/wk_pegel.py --lokal`.
+
 ## v39 – 24.12.2026 – ManagerLol4 (mit Claude)
 - **Schwarze Karte**: Unterbricht das Handy die Grafikausgabe, baut sich die Karte jetzt nach etwa 2 Sekunden selbst neu auf
   (bisher blieb sie ohne Meldung schwarz). Gibt es gar keine Grafik, steht da, was man tun kann.

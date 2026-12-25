@@ -1,0 +1,31 @@
+# Wetter-Konsens – Pegel der Länder an Bächen und Flüssen alle 15 Min. für die App veröffentlichen
+# Ablage: /config/packages/wetter_konsens_pegel.yaml, Skript: /config/wetter_konsens/wk_pegel.py
+# Zugang: Zeile wetter_konsens_github in /config/secrets.yaml. Danach Home Assistant neu starten.
+shell_command:
+  wetter_konsens_pegel: python3 /config/wetter_konsens/wk_pegel.py
+
+automation:
+  - id: wetter_konsens_pegel
+    alias: "Wetter-Konsens Pegel"
+    description: "Holt alle 15 Min. die Landespegel und lädt sie für die Wetter-App hoch. Meldet sich nur in Home Assistant, wenn es nicht klappt."
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: time_pattern
+        minutes: "/15"
+      - trigger: homeassistant
+        event: start
+    actions:
+      - action: shell_command.wetter_konsens_pegel
+        response_variable: lauf
+        continue_on_error: true
+      - if: "{{ lauf is defined and lauf.returncode == 0 }}"
+        then:
+          - action: persistent_notification.dismiss
+            data: { notification_id: wetter_konsens_pegel }
+        else:
+          - action: persistent_notification.create
+            data:
+              notification_id: wetter_konsens_pegel
+              title: "Wetter-Konsens: Pegel-Abruf"
+              message: "Letzter Versuch {{ now().strftime('%d.%m. %H:%M') }}: {{ (lauf.stderr if lauf is defined else '') or 'Zeitüberschreitung' }}"

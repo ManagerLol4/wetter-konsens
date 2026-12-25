@@ -1,6 +1,8 @@
 /* Wetter-Konsens – Gemeinsames für Pegel in Liste (water.js) und Karte (mapx.js, map.js):
-   Gewässerarten, Filter (wird gemerkt) und Pegel der Länder an Bächen und Flüssen: bundesweit die Hochwasserlage
-   vom Länderübergreifenden Hochwasserportal (LHP, CC BY 4.0), ohne Zentimeterwerte, mit Link zum Pegel beim Land */
+   Gewässerarten, Filter (wird gemerkt) und Pegel der Länder an Bächen und Flüssen:
+   - bundesweit Hochwasserlage vom Länderübergreifenden Hochwasserportal (LHP, CC BY 4.0), ohne Zentimeterwerte
+   - Wasserstände in cm aus elf Landesportalen, aus dem Zweig „pegel-daten“ dieses Repos. Den füllt alle 15 Min.
+     Home Assistant (homeassistant/wk_pegel.py). Ist er älter als 6 Stunden, bleibt es bei der Hochwasserlage */
 (function () {
   'use strict';
   const KINDS = [['bach', 'Bäche'], ['fluss', 'Flüsse'], ['wsv', 'Bundeswasserstraßen']];
@@ -16,6 +18,13 @@
     window.dispatchEvent(new Event('wk-pegel'));
   }
 
+  // Portal je Land (Quellenangabe)
+  const PORTAL = { nw: ['Nordrhein-Westfalen', 'https://www.hochwasserportal.nrw'], rp: ['Rheinland-Pfalz', 'https://www.hochwasser.rlp.de'], he: ['Hessen (HLNUG)', 'https://www.hlnug.de/static/pegel/wiskiweb3/webpublic/'],
+    bw: ['Baden-Württemberg (HVZ)', 'https://www.hvz.baden-wuerttemberg.de'], by: ['Bayern (HND)', 'https://www.hnd.bayern.de'], ni: ['Niedersachsen (NLWKN)', 'https://www.pegelonline.nlwkn.niedersachsen.de'],
+    sh: ['Schleswig-Holstein', 'https://hsi-sh.de'], sn: ['Sachsen (LfULG)', 'https://www.umwelt.sachsen.de/umwelt/infosysteme/hwims/portal/web/wasserstand-uebersicht'], th: ['Thüringen (HNZ)', 'https://hnz.thueringen.de/hw-portal/'],
+    st: ['Sachsen-Anhalt (LHW)', 'https://hvz.lsaurl.de'], bb: ['Brandenburg (LfU)', 'https://pegelportal.brandenburg.de'] };
+  // am PC (localhost) die Dateien aus docs/data/, falls dort welche liegen (wk_pegel.py --lokal)
+  const SRC = 'https://raw.githubusercontent.com/ManagerLol4/wetter-konsens/pegel-daten/';
   // Abruf mit Zeitlimit (auch für den Inhalt): eine hängende Quelle darf den Rest nicht aufhalten
   async function getJson(url, opt, ms) {
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms || 12000);
@@ -25,6 +34,29 @@
       return await r.json();
     } finally { clearTimeout(t); }
   }
+  const grab = (u, ms) => getJson(u + '?t=' + Math.floor(Date.now() / TTL), null, ms);
+  const cache = {};
+  function json(file) {
+    const c = cache[file];
+    if (c && Date.now() - c.t < TTL) return c.p;
+    const p = location.hostname === 'localhost' ? grab('data/' + file).catch(() => grab(SRC + file)) :
+      // klappt der direkte Weg nicht (manche Netze), die Kopie nehmen, die der GitHub-Ablauf neben die App legt
+      grab(SRC + file, 8000).catch(() => grab('data/' + file));
+    cache[file] = { t: Date.now(), p };
+    p.catch(() => { delete cache[file]; });
+    return p;
+  }
+  // Einstufung: Informationswerte des Landes (1 bis 3, nur NRW) vor mittlerem Hoch-/Niedrigwasser
+  function state(s) {
+    if (Date.now() - s.ts > 6 * 36e5) return 'out-dated';
+    if (s.inf) for (let i = s.inf.length; i > 0; i--) if (s.v >= s.inf[i - 1]) return 'info' + i;
+    if (s.mhw && s.v >= s.mhw) return 'high';
+    if (s.mnw && s.v <= s.mnw) return 'low';
+    return s.mhw || s.mnw || s.inf ? 'normal' : 'unknown';
+  }
+  // nur frische Datei verwenden; fehlt sie, gibt es eben nur die Hochwasserlage
+  const levels = async () => { const j = await json('pegel.json'); return Date.now() - Date.parse(j.updated) > 6 * 36e5 ? [] : j.s.map(s => ({ ...s, st: state(s) })); };
+
   // „…bach“, Gräben usw. sind Bäche, dazu die Gewässer in NRW mit weniger als 100 km² Einzugsgebiet (Stand LANUK 12/2026)
   const SMALL_NRW = new Set(['Anger', 'Brucht', 'Düssel', 'Elbsche', 'Exter', 'Heder', 'Henne', 'Hoppecke', 'Hundem', 'Ibbenbürener Aa', 'Ilse',
     'Issumer Fleuth', 'Itter', 'Kürtener Sülz', 'Münstersche Aa', 'Nierskanal', 'Odeborn', 'Pader', 'Schlinge', 'Wiehl']);
@@ -46,13 +78,29 @@
     p.catch(() => { lhpC = null; });
     return p;
   }
-  const warm = () => { lhp().catch(() => {}); };
+  const warm = () => { lhp().catch(() => {}); levels().catch(() => {}); };
   const km = (a, b) => Math.hypot((a.la - b.la) * 111.2, (a.lo - b.lo) * 111.2 * Math.cos(a.la * Math.PI / 180));
   // alle Landespegel; wsv = Pegel von PEGELONLINE, die nicht doppelt erscheinen sollen
   async function land(wsv) {
-    const L = await lhp();
-    return { updated: L.updated, s: L.s.filter(s => !(wsv || []).some(x => x.w === s.w && km(x, s) < 2)) };
+    const [a, b] = await Promise.allSettled([lhp(), levels()]);
+    if (a.status !== 'fulfilled' && !(b.value || []).length) throw a.reason;
+    const L = a.value ? a.value.s : [], N = b.value || [], byId = new Map(L.map(x => [x.id, x])), used = new Set();
+    for (const s of N) {
+      const m = s.l && byId.get('lhp-' + s.l);
+      if (!m) continue;
+      used.add(m); s.cls = m.cls; s.txt = m.txt; s.link = m.link;
+      // Hochwassermeldung des Landes geht vor; ohne eigene Kennwerte gilt dessen Einstufung
+      if (s.st !== 'out-dated' && ((m.cls > 0 && !/^info/.test(s.st)) || s.st === 'unknown')) s.st = m.st;
+    }
+    // Grenzpegel meldet teils auch das Nachbarland: neben einem Messwert keine zweite Zeile ohne Wert
+    const rest = L.filter(x => !used.has(x) && !N.some(s => s.w === x.w && Math.abs(s.la - x.la) < 0.01 && km(s, x) < 0.5));
+    return { updated: a.value && a.value.updated, s: N.concat(rest).filter(s => !(wsv || []).some(x => x.w === s.w && km(x, s) < 2)) };
+  }
+  // Verlauf eines Landespegels: [[Zeit, cm], …] stündlich, bis zu 7 Tage
+  async function history(id) {
+    const j = await json('verlauf-' + id.slice(0, 2) + '.json'), a = (j.s || {})[id] || [];
+    return a.map((v, i) => [(j.end - a.length + 1 + i) * 36e5, v]).filter(p => p[1] != null);
   }
 
-  window.WKPegel = { KINDS, ONE, has: k => on.has(k), kinds: () => [...on], toggle, land, warm };
+  window.WKPegel = { KINDS, ONE, has: k => on.has(k), kinds: () => [...on], toggle, levels, land, warm, history, PORTAL };
 })();

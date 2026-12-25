@@ -71,8 +71,8 @@
     if (!window.WKPegel) throw new Error('pegel.js fehlt');
     const L = await WKPegel.land(wsv);
     return { updated: L.updated, list: L.s.map(s => ({
-      uuid: s.id, k: s.k, txt: s.txt, link: s.link, name: s.n, water: s.w, lat: s.la, lon: s.lo, dist: km(loc.lat, loc.lon, s.la, s.lo),
-      W: { v: null, ts: s.ts, state: s.st, unit: 'cm' }, Q: null,
+      uuid: s.v == null ? s.id : 'land-' + s.id, land: s.v == null ? null : s.id.slice(0, 2), k: s.k, txt: s.txt, link: s.link, name: s.n, water: s.w, lat: s.la, lon: s.lo, dist: km(loc.lat, loc.lon, s.la, s.lo),
+      W: { v: s.v, ts: s.ts, state: s.st, unit: 'cm' }, Q: null, trend: s.d != null ? { d: s.d, h: s.dh } : null, inf: s.inf,
     })).filter(s => s.dist <= 30) };
   }
   async function loadWsv(loc) {
@@ -147,6 +147,14 @@
     const e = { t: Date.now(), status: 'loading' };
     if (uuid.startsWith('lhp-')) return; // nur Einstufung, kein Verlauf
     series.set(uuid, e);
+    if (uuid.startsWith('land-')) {
+      const id = uuid.slice(5);
+      Promise.all([WKPegel.history(id), WKPegel.levels()]).then(([pts, all]) => {
+        const s = all.find(x => x.id === id) || {};
+        Object.assign(e, { status: 'ok', hourly: true, pts, mnw: s.mnw, mhw: s.mhw, mw: s.mw });
+      }).catch(() => { e.status = 'err'; e.t = Date.now() - TTL + 60e3; }).then(() => { if (rerenderFn) rerenderFn(); });
+      return;
+    }
     Promise.allSettled([getJson(PO + '/' + uuid + '/W/measurements.json?start=P7D'), getJson(PO + '/' + uuid + '/W.json?includeCharacteristicValues=true')]).then(([m, cv]) => {
       if (m.status !== 'fulfilled' || !m.value.length) { e.status = 'err'; e.t = Date.now() - TTL + 60e3; }
       else {
@@ -169,12 +177,14 @@
     return (data.gauges ? gaugesHtml(data.gauges) : wait('gauges', 'Pegel in der Nähe')) + (data.flood ? floodHtml(data.flood) : wait('flood', 'Abflussvorhersage')) + (data.dams ? damsHtml(data.dams) : '');
   }
 
-  const STATE = { low: ['Niedrigwasser', 'low'], normal: ['normal', 'norm'], high: ['Hochwasser', 'high'], 'out-dated': ['Messwert veraltet', 'old'] };
+  const STATE = { low: ['Niedrigwasser', 'low'], normal: ['normal', 'norm'], high: ['Hochwasser', 'high'], 'out-dated': ['Messwert veraltet', 'old'],
+    info1: ['Informationswert 1 erreicht', 'high'], info2: ['Informationswert 2 erreicht', 'high'], info3: ['Informationswert 3 erreicht', 'high'] };
 
   const RETRY = '<button class="wt-more" data-wt-retry>Noch einmal versuchen</button>';
   function gaugesHtml(g) {
     const head = '<section class="sec wt"><div class="sec-h"><h2>Pegel in der Nähe</h2><span>antippen für Verlauf</span></div>';
-    const note = '<p class="wt-note">Bundeswasserstraßen: PEGELONLINE (WSV). Bäche und Flüsse: Datenquelle <a href="https://www.hochwasserzentralen.de" target="_blank" rel="noopener">www.hochwasserzentralen.de</a>' + (g && g.updated ? ', Stand ' + new Date(g.updated).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '') + '. Dort gibt es nur die Hochwasserlage, den Messwert zeigt der Link beim Land. In NRW mit Wasserstand vom <a href="https://www.hochwasserportal.nrw" target="_blank" rel="noopener">Hochwasserportal NRW</a> (LANUK), wenn verfügbar. Ungeprüfte Rohdaten.</p>';
+    const lands = window.WKPegel && g && g.list ? Object.keys(WKPegel.PORTAL).filter(k => g.list.some(s => s.land === k)) : [];
+    const note = '<p class="wt-note">Bundeswasserstraßen: PEGELONLINE (WSV). Bäche und Flüsse: Datenquelle <a href="https://www.hochwasserzentralen.de" target="_blank" rel="noopener">www.hochwasserzentralen.de</a>' + (g && g.updated ? ', Stand ' + new Date(g.updated).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '') + '. ' + (lands.length ? 'Wasserstände: ' + lands.map(k => '<a href="' + WKPegel.PORTAL[k][1] + '" target="_blank" rel="noopener">' + esc(WKPegel.PORTAL[k][0]) + '</a>').join(', ') + '. Ohne Zentimeterangabe gibt es' : 'Dort gibt es') + ' nur die Hochwasserlage, den Messwert zeigt der Link beim Land. Ungeprüfte Rohdaten.</p>';
     if (!g || !g.ok) return head + '<p class="wt-msg">Pegeldaten gerade nicht erreichbar.</p>' + RETRY + '</section>';
     const P = window.WKPegel, cnt = k => g.list.filter(s => s.k === k).length;
     const chips = P ? '<div class="wt-chips" role="group" aria-label="Gewässerarten">' + P.KINDS.map(([k, l]) =>
@@ -205,14 +215,15 @@
       (hits.length > limit ? '<button class="wt-more" data-wt-more>Weitere anzeigen (' + (hits.length - limit) + ')</button>' : '') + note + '</section>';
   }
 
+  const landLink = s => s.land && s.link ? '<p class="wt-cap"><a href="' + esc(s.link) + '" target="_blank" rel="noopener">Pegel beim Land ansehen ↗</a></p>' : '';
   function seriesHtml(s) {
     if (s.W.v == null && s.txt) return '<p class="wt-cap">Einstufung des Landes: ' + esc(s.txt) + (s.W.ts ? ', gemessen ' + new Date(s.W.ts).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + ' Uhr' : '') + '.' +
       (s.link ? ' <a href="' + esc(s.link) + '" target="_blank" rel="noopener">Wasserstand und Verlauf beim Land ansehen ↗</a>' : '') + '</p>';
     const e = series.get(s.uuid);
     if (!e || e.status === 'loading') return '<div class="wt-load sm"><span class="spin">' + SPIN + '</span>Lade Verlauf der letzten 7 Tage …</div>';
     if (e.status === 'err') return '<p class="wt-msg">Verlauf gerade nicht abrufbar. Zum erneuten Versuch zu- und wieder aufklappen.</p>';
-    const P = e.pts.filter((p, i) => i % 4 === 0 || i === e.pts.length - 1); // stündlich reicht
-    if (P.length < 3) return '<p class="wt-msg">Zu wenige Messwerte für einen Verlauf.</p>';
+    const P = e.pts.filter((p, i) => e.hourly || i % 4 === 0 || i === e.pts.length - 1); // stündlich reicht
+    if (P.length < 3) return '<p class="wt-msg">' + (e.hourly ? 'Der Verlauf wird gerade erst aufgezeichnet und füllt sich in den nächsten Stunden.' : 'Zu wenige Messwerte für einen Verlauf.') + '</p>' + landLink(s);
     const W = 360, top = 14, ch = 110, Hh = top + ch + 20;
     const t1 = Date.now(), t0 = t1 - 7 * 864e5;
     let lo = Math.min(...P.map(p => p[1])), hi = Math.max(...P.map(p => p[1]));
@@ -240,14 +251,15 @@
       '<line class="wt-grid" x1="0" x2="' + W + '" y1="' + (top + ch) + '" y2="' + (top + ch) + '"/>' + ticks + lines +
       '<path class="wt-area" d="' + area + '"/><path class="wt-line" d="' + path + '"/>' + yl + '</svg>';
     const hidden = refs.filter(r => shown.indexOf(r) < 0);
-    let cap = 'Wasserstand der letzten 7 Tage, ' + fmt(vmin) + ' bis ' + fmt(vmax) + ' cm.';
+    const span = (t1 - P[0][0]) / 36e5;
+    let cap = (span > 150 ? 'Wasserstand der letzten 7 Tage, ' : 'Wasserstand der letzten ' + (span < 48 ? Math.round(span) + ' Stunden, ' : Math.round(span / 24) + ' Tage, ')) + fmt(vmin) + ' bis ' + fmt(vmax) + ' cm.';
     const NAME = { MNW: 'mittleres Niedrigwasser (MNW)', MHW: 'mittleres Hochwasser (MHW)' };
     if (shown.length) cap += ' Gestrichelt: ' + shown.map(r => NAME[r[0]]).join(' und ') + '.';
     if (hidden.length) cap += ' ' + hidden.map(r => (r[0] === 'MHW' ? 'Mittleres Hochwasser' : 'Mittleres Niedrigwasser') + ' liegt bei ' + fmt(r[1]) + ' cm').join(', ') + '.';
     if (!refs.length) cap += ' Für diesen Pegel gibt es keine Kennwerte für Niedrig- und Hochwasser.';
     else if (e.mw != null) cap += ' Mittlerer Wasserstand ' + fmt(e.mw) + ' cm.';
     if (s.inf) cap += ' Informationswerte des Landes: ' + s.inf.map(v => fmt(v)).join(' / ') + ' cm.';
-    return '<div class="wt-chart">' + svg + '</div><p class="wt-cap">' + esc(cap) + '</p>';
+    return '<div class="wt-chart">' + svg + '</div><p class="wt-cap">' + esc(cap) + '</p>' + landLink(s);
   }
 
   function floodHtml(f) {

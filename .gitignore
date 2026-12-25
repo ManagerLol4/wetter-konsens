@@ -1,2 +1,5 @@
 # Wird bei jedem GitHub-Ablauf neu vom DWD geholt
 docs/data/icon/
+# Wasserstände der Länder: nur für Tests am PC (homeassistant/wk_pegel.py --lokal)
+docs/data/pegel.json
+docs/data/verlauf-*.json

@@ -34,6 +34,9 @@ jobs:
         run: node scripts/talsperren.mjs
         continue-on-error: true
         timeout-minutes: 3
+      - name: Wasserstände der Länder aus dem Zweig pegel-daten neben die App legen (Ersatzweg)
+        run: git fetch -q --depth 1 origin pegel-daten && git archive FETCH_HEAD | tar -x -C docs/data
+        continue-on-error: true
       - name: Private Wetterstationen von Sensor.Community holen
         run: node scripts/sensors.mjs
         continue-on-error: true
