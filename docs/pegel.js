@@ -115,5 +115,15 @@
   // eigene Schätzung für 6 Stunden (homeassistant/wk_schaetzung.py, est: 1, hi = möglich bis)
   const forecast = async id => /^(rp|nw|wv)-/.test(id) ? ((await json('vorhersage.json')).s || {})[id] || null : null;
 
-  window.WKPegel = { KINDS, ONE, has: k => on.has(k), kinds: () => [...on], toggle, levels, land, warm, history, forecast, PORTAL, favs: () => favs, isFav: id => favs.includes(id), toggleFav };
+  // Füllstand einer Talsperre je Tag: [[Tag seit 1970, Prozent], …]. Archiv (Wupperverband ab 3/2023) plus laufende Aufzeichnung (alle, ab 27.12.2026)
+  let archP = null;
+  async function damHistory(id) {
+    if (!archP) { archP = getJson('data/talsperren-archiv.json'); archP.catch(() => { archP = null; }); }
+    const [a, b] = await Promise.allSettled([archP, json('verlauf-talsperren.json')]), m = new Map();
+    if (a.status !== 'fulfilled' && b.status !== 'fulfilled') throw b.reason;
+    for (const r of [a, b]) { const s = r.value && r.value.s && r.value.s[id]; if (s) s.slice(1).forEach((v, i) => { if (v != null) m.set(s[0] + i, v / 10); }); }
+    return [...m].sort((x, y) => x[0] - y[0]);
+  }
+
+  window.WKPegel = { damHistory, KINDS, ONE, has: k => on.has(k), kinds: () => [...on], toggle, levels, land, warm, history, forecast, PORTAL, favs: () => favs, isFav: id => favs.includes(id), toggleFav };
 })();

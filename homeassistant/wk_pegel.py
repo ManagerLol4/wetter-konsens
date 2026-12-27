@@ -7,6 +7,7 @@ Ziel: Zweig „pegel-daten“ im App-Repo, immer genau ein Commit (keine wachsen
   pegel.json            aktuelle Werte, Kennwerte, Trend, Gewässerart (bach/fluss), Stand je Land
   vorhersage.json       Wasserstandsvorhersage: Rheinland-Pfalz (alle 3 Std. neu) und eigene Schätzung für zwei Bäche (wk_schaetzung.py)
   verlauf-<land>.json   stündlicher Verlauf der letzten 7 Tage (NRW und Rheinland-Pfalz sofort, sonst ab dem ersten Lauf)
+  verlauf-talsperren.json  Füllstand der Talsperren je Tag (Promille des Vollstaus), wächst ab 27.12.2026, höchstens 3 Jahre
 Jedes Land ist eine eigene Quelle: Fällt eine aus, laufen die anderen weiter.
 Zugang: Zeile  wetter_konsens_github: "<Token>"  in /config/secrets.yaml (fein abgestuftes Token, nur dieses Repo, Contents: Read and write).
 Test am PC ohne Hochladen:  py homeassistant/wk_pegel.py --lokal   (schreibt nach docs/data/)
@@ -352,6 +353,10 @@ def collect():
     files = {"pegel.json": {"updated": now, "missing": sorted(errors), "s": out}, "vorhersage.json": estimates(forecasts(stations), stations, hist, end)}
     for k in SOURCES:
         files["verlauf-%s.json" % k] = {"end": end, "s": {i: a for i, a in hist.items() if i.startswith(k + "-")}}
+    try:
+        files["verlauf-talsperren.json"] = dams()
+    except Exception as e:  # nicht hochladen würde die Kopie im Zweig löschen, deshalb lieber diesen Lauf abbrechen
+        raise RuntimeError("Talsperren-Verlauf nicht lesbar: %s" % e)
     return files, errors
 
 
@@ -400,6 +405,50 @@ def estimates(fc, stations, hist, end):
     except Exception as e:
         print("Schätzung: %s" % e, file=sys.stderr)
     return fc
+
+
+def dams():
+    """Füllstände aus data/talsperren.json der App (scripts/talsperren.mjs) als Tagesreihe fortschreiben: {"t": Abruf, "s": {id: [erster Tag seit 1970, Promille, …]}}"""
+    name, old = "verlauf-talsperren.json", None
+    try:
+        with open(os.path.join(OUT, name), encoding="utf-8") as f:
+            old = json.load(f)
+        old["s"]
+    except (OSError, ValueError, KeyError, TypeError):
+        # Datei fehlt oder ist beschädigt: Kopie aus dem Zweig nehmen, damit der Verlauf nicht verloren geht
+        try:
+            old = get("https://raw.githubusercontent.com/%s/%s/%s" % (REPO, BRANCH, name), 8)
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            old = {"t": 0, "s": {}}
+    if START - old["t"] < H:
+        return old
+    try:
+        rows = get("https://managerlol4.github.io/wetter-konsens/data/talsperren.json", 8)["reservoirs"]
+    except Exception as e:
+        print("Talsperren: %s" % e, file=sys.stderr)
+        return old
+    for r in rows:
+        if r.get("percent") is None or not r.get("date"):
+            continue
+        day, v = int((epoch(r["date"]) + H) // 86400), rnd(r["percent"] * 10)
+        a = old["s"].get(r["id"])
+        if not 0 <= int((START + H) // 86400) - day < 10:
+            continue
+        if not a:
+            old["s"][r["id"]] = [day, v]
+            continue
+        i = day - a[0] + 1
+        if i < 1:
+            continue
+        a += [None] * (i + 1 - len(a))
+        a[i] = v
+        if len(a) > 1097:
+            weg = len(a) - 1097
+            old["s"][r["id"]] = [a[0] + weg] + a[1 + weg:]
+    old["t"] = int(START)
+    return old
 
 
 # ---------- Veröffentlichen ----------

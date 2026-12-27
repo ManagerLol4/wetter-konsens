@@ -11,6 +11,13 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v48 – 27.12.2026 – ManagerLol4 (mit Claude)
+- **Verlauf der Talsperren**: Talsperre antippen, dann erscheint der Füllstand als Kurve (3 Monate, 1 Jahr oder alles), mit dem Vorjahr gestrichelt
+  und Vergleich zu vor einer Woche, 30 Tagen und einem Jahr. Wupperverband ab März 2023, alle anderen Talsperren ab 27.12.2026 (vorher gibt es dort keine offenen Werte).
+- Der Link zum Betreiber steht jetzt unter der Kurve.
+- Technik: `damHistory()` in `docs/pegel.js`, `damHtml()` in `docs/water.js`; alte Werte in `docs/data/talsperren-archiv.json`,
+  neue schreibt `dams()` in `homeassistant/wk_pegel.py` stündlich in `verlauf-talsperren.json` (Zweig der Pegeldaten).
+
 ## v47 – 27.12.2026 – ManagerLol4 (mit Claude)
 - **Warnung „Autoscheiben morgen früh gefroren“** mit Uhrzeit und Temperatur. War bisher nur ein unauffälliger Hinweis und kam nur bei klarem Himmel;
   jetzt auch, wenn ein nasses oder verschneites Auto überfriert.

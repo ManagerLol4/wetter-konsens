@@ -346,19 +346,64 @@
       '<div class="wt-key"><span><i class="k1"></i>Spanne aller Läufe</span><span><i class="k2"></i>Mittlere Hälfte</span><span><i class="k3"></i>Median</span>' + (cut ? '<span>Spitzen einzelner Läufe oben abgeschnitten</span>' : '') + '</div></div>';
   }
 
+  // ---------- Verlauf einer Talsperre ----------
+  const DAY = 864e5, RANGE = [[92, '3 Monate'], [365, '1 Jahr'], [0, 'Alles']];
+  let damRange = 365;
+  function loadDam(id) {
+    const k = 'dam-' + id, c = series.get(k);
+    if (!window.WKPegel || (c && c.status !== 'err' && Date.now() - c.t < TTL)) return;
+    const e = { t: Date.now(), status: 'loading' }; series.set(k, e);
+    WKPegel.damHistory(id).then(p => { e.pts = p; e.status = 'ok'; }).catch(() => { e.status = 'err'; }).then(() => { if (rerenderFn) rerenderFn(); });
+  }
+  function damHtml(r, pc) {
+    const link = r.source_url && /^https?:\/\//.test(r.source_url) ? '<p class="wt-cap"><a href="' + esc(r.source_url) + '" target="_blank" rel="noopener">Talsperre beim Betreiber ansehen ↗</a></p>' : '';
+    const e = series.get('dam-' + r.id);
+    if (!e || e.status === 'loading') return '<div class="wt-load sm"><span class="spin">' + SPIN + '</span>Lade Verlauf …</div>';
+    if (e.status === 'err') return '<p class="wt-msg">Verlauf gerade nicht abrufbar. Zum erneuten Versuch zu- und wieder aufklappen.</p>' + link;
+    const now = Math.floor((Date.now() + 36e5) / DAY), cur = Math.min(now, Math.floor((Date.parse(r.date) + 36e5) / DAY) || now), all = e.pts.filter(p => p[0] < cur || pc == null);
+    if (pc != null) all.push([cur, pc]); // der aktuelle Wert von oben
+    const date = (d, y) => new Date(d * DAY).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: y ? 'numeric' : undefined, timeZone: 'UTC' });
+    if (all.length < 3) return '<p class="wt-msg">Für diese Talsperre wird der Verlauf erst seit Ende Dezember 2026 aufgezeichnet. Die Kurve füllt sich jeden Tag um einen Wert.</p>' + link;
+    const old = now - all[0][0], range = damRange && old > damRange ? damRange : 0, tabs = old > 92 ? '<div class="wt-tabs" role="group" aria-label="Zeitraum">' + RANGE.filter(x => !x[0] || old > x[0]).map(x => '<button data-wt-range="' + x[0] + '" aria-pressed="' + (x[0] === range) + '">' + x[1] + '</button>').join('') + '</div>' : '';
+    const t0 = range ? now - range : all[0][0], P = all.filter(p => p[0] >= t0), W = 360, top = 14, ch = 120, Hh = top + ch + 20, hi = Math.max(100, ...P.map(p => p[1]));
+    const x = d => ((d - t0) / (now - t0) * W).toFixed(1), y = v => (top + (hi - v) / hi * ch).toFixed(1);
+    // Lücken über 10 Tage nicht überbrücken
+    const parts = L => { const o = []; let last = -99; for (const p of L) { if (p[0] - last > 10) o.push([]); o[o.length - 1].push(p); last = p[0]; } return o.filter(q => q.length > 1); };
+    const line = q => 'M' + q.map(p => x(p[0]) + ' ' + y(p[1])).join('L');
+    let g = '', tx = '';
+    for (const v of [0, 50, 100]) { g += '<line class="wt-grid" x1="0" x2="' + W + '" y1="' + y(v) + '" y2="' + y(v) + '"/>'; tx += (v ? '<text x="2" y="' + (+y(v) + 11) + '">' + v + ' %</text>' : ''); }
+    const span = now - t0, a = new Date(t0 * DAY), step = span > 800 ? 12 : span > 200 ? 3 : 1;
+    if (span < 45) for (let d = now - 7 * Math.floor(span / 7); d <= now; d += 7) { if (d > t0 && x(d) < W - 20) g += '<text x="' + x(d) + '" y="' + (Hh - 4) + '" text-anchor="middle">' + new Date(d * DAY).toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric', timeZone: 'UTC' }) + '</text>'; }
+    else for (let m = step === 12 ? 12 : Math.floor(a.getUTCMonth() / step) * step + step; ; m += step) {
+      const t = Date.UTC(a.getUTCFullYear(), m, 1), d = t / DAY; if (d >= now) break;
+      g += '<line class="wt-grid" x1="' + x(d) + '" x2="' + x(d) + '" y1="' + top + '" y2="' + (top + ch) + '"/>' + (x(d) < W - 30 ? '<text x="' + (+x(d) + 3) + '" y="' + (Hh - 4) + '">' + new Date(t).toLocaleDateString('de-DE', step === 12 ? { year: 'numeric', timeZone: 'UTC' } : { month: 'short', timeZone: 'UTC' }) + '</text>' : '');
+    }
+    const prev = range ? parts(all.map(p => [p[0] + 365, p[1]]).filter(p => p[0] >= t0 && p[0] <= now)) : [];
+    const svg = '<svg viewBox="0 0 ' + W + ' ' + Hh + '" role="img" aria-label="Füllstand ' + esc(r.name) + ' seit ' + date(t0, true) + '">' + g +
+      parts(P).map(q => '<path class="wt-area" d="' + line(q) + 'L' + x(q[q.length - 1][0]) + ' ' + y(0) + 'L' + x(q[0][0]) + ' ' + y(0) + 'Z"/>').join('') +
+      prev.map(q => '<path class="wt-prev" d="' + line(q) + '"/>').join('') + parts(P).map(q => '<path class="wt-line" d="' + line(q) + '"/>').join('') + tx + '</svg>';
+    const near = d => all.reduce((b, p) => Math.abs(p[0] - d) <= 5 && (!b || Math.abs(p[0] - d) < Math.abs(b[0] - d)) ? p : b, null);
+    const lo = P.reduce((b, p) => p[1] < b[1] ? p : b), top1 = P.reduce((b, p) => p[1] > b[1] ? p : b), cmp = [[7, 'vor einer Woche'], [30, 'vor 30 Tagen'], [365, 'vor einem Jahr']].map(c => { const p = old >= c[0] - 5 && near(now - c[0]); return p ? c[1] + ' ' + fmt(p[1]) + ' %' : ''; }).filter(Boolean);
+    let cap = (all[all.length - 1][0] === now ? 'Heute ' : 'Zuletzt ') + fmt(all[all.length - 1][1]) + ' %' + (cmp.length ? ', ' + cmp.join(', ') : '') + '. Im gezeigten Zeitraum am niedrigsten am ' + date(lo[0], span > 330) + ' (' + fmt(lo[1]) + ' %), am höchsten am ' + date(top1[0], span > 330) + ' (' + fmt(top1[1]) + ' %).';
+    if (prev.length) cap += ' Gestrichelt: ein Jahr davor.';
+    if (parts(P).length > 1) cap += ' In der Lücke liegen keine Werte vor.';
+    if (hi > 101) cap += ' Über 100 %: Der Hochwasserschutzraum ist teilweise gefüllt.';
+    return tabs + '<div class="wt-chart">' + svg + '</div><p class="wt-cap">' + esc(cap) + '</p>' + link;
+  }
+
   function damsHtml(d) {
     if (!d || !d.ok) return ''; // keine Datei oder nicht lesbar: still weglassen
-    const head = '<section class="sec wt"><div class="sec-h"><h2>Talsperren</h2><span>' + (d.updated ? 'Stand ' + esc(dDE(d.updated)) : 'Füllstand') + '</span></div>';
+    const head = '<section class="sec wt"><div class="sec-h"><h2>Talsperren</h2><span>' + 'antippen für Verlauf' + '</span></div>';
     if (!d.list.length) return head + '<p class="wt-msg">Für diese Region sind noch keine Talsperrendaten eingebunden.</p></section>';
     const rows = d.list.map(r => {
       let pc = r.percent != null ? r.percent : r.volume_hm3 != null && r.capacity_hm3 ? r.volume_hm3 / r.capacity_hm3 * 100 : null;
       const w = pc == null ? 0 : Math.max(0, Math.min(100, pc));
       const vol = r.volume_hm3 != null && r.capacity_hm3 != null ? fmt(r.volume_hm3, 1) + ' von ' + fmt(r.capacity_hm3, 1) + ' Mio. m³' : r.capacity_hm3 != null ? 'Stauraum ' + fmt(r.capacity_hm3, 1) + ' Mio. m³' : '';
       const meta = [kmTxt(r.dist) + ' entfernt', r.operator, r.date ? 'Stand ' + dDE(r.date) : ''].filter(Boolean).join(', ');
-      const name = r.source_url && /^https?:\/\//.test(r.source_url) ? '<a href="' + esc(r.source_url) + '" target="_blank" rel="noopener">' + esc(r.name) + '</a>' : esc(r.name);
-      return '<div class="wt-r"><div class="wt-rh"><span class="wt-rn">' + name + '</span><span class="wt-rp">' + (pc == null ? '–' : fmt(pc)) + '<small> %</small></span></div>' +
-        '<div class="wt-bar" role="img" aria-label="' + esc(r.name) + ' zu ' + (pc == null ? 'unbekannt' : fmt(pc) + ' Prozent') + ' gefüllt"><i style="width:' + w.toFixed(1) + '%"></i></div>' +
-        '<div class="wt-rs">' + esc(vol) + (vol ? '<br>' : '') + esc(meta) + '</div></div>';
+      const isOpen = open.has('dam-' + r.id);
+      return '<div class="wt-r"><button class="wt-rb" data-wt-dam="' + esc(r.id) + '" aria-expanded="' + isOpen + '"><span class="wt-rh"><span class="wt-rn">' + esc(r.name) + '</span><span class="wt-rp">' + (pc == null ? '–' : fmt(pc)) + '<small> %</small></span></span>' +
+        '<span class="wt-bar" role="img" aria-label="' + esc(r.name) + ' zu ' + (pc == null ? 'unbekannt' : fmt(pc) + ' Prozent') + ' gefüllt"><i style="width:' + w.toFixed(1) + '%"></i></span>' +
+        '<span class="wt-rs">' + esc(vol) + (vol ? '<br>' : '') + esc(meta) + '</span></button>' + (isOpen ? '<div class="wt-det">' + damHtml(r, pc) + '</div>' : '') + '</div>';
     }).join('');
     return head + '<div class="wt-rl">' + rows + '</div><p class="wt-note">Füllstände nach Angaben der Betreiber, Entfernung bis 150 km vom Ort.</p></section>';
   }
@@ -380,6 +425,16 @@
       const k = ev.target.closest('[data-wt-k]');
       if (k) { WKPegel.toggle(k.getAttribute('data-wt-k')); limit = STEP; if (rerenderFn) rerenderFn(); return; }
       if (ev.target.closest('[data-wt-more]')) { limit += 12; if (rerenderFn) rerenderFn(); return; }
+      const rg = ev.target.closest('[data-wt-range]');
+      if (rg) { damRange = +rg.getAttribute('data-wt-range'); if (rerenderFn) rerenderFn(); return; }
+      const dm = ev.target.closest('[data-wt-dam]');
+      if (dm) {
+        const id = dm.getAttribute('data-wt-dam'), k = 'dam-' + id;
+        if (open.has(k)) open.delete(k); else { open.add(k); loadDam(id); }
+        if (rerenderFn) rerenderFn();
+        const b = rootEl.querySelector('[data-wt-dam="' + id + '"]'); if (b) b.focus({ preventScroll: true });
+        return;
+      }
       const b = ev.target.closest('[data-wt-st]');
       if (!b || !rootEl.contains(b)) return;
       const id = b.getAttribute('data-wt-st');
