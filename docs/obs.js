@@ -99,7 +99,7 @@
   }
 
   // Abschnitt „Gemessen“ mit Vergleich zur Vorhersage
-  function html(o, cons) {
+  function html(o, cons, extra) {
     if (!o || (!o.dwd && !(o.priv && o.priv.n) && !o.own)) return '';
     const stat = (k, v, s) => '<div class="stat"><div class="k">' + k + '</div><div class="v">' + v + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') + '</div>';
     let st = '', own = '';
@@ -127,13 +127,13 @@
     let cmp = '';
     const meas = s && !s.err ? s.t : w ? w.temperature : pv && pv.n >= 3 ? pv.t : null;
     if (cons && cons.now && meas != null) {
-      const fc = cons.now.T.mean, dlt = Math.round((fc - meas) * 10) / 10;
+      const fc = cons.now.T.mean - (cons.now.T.sh || 0), dlt = Math.round((fc - meas) * 10) / 10;
       cmp = Math.abs(dlt) < 0.5 ? 'Die Modelle treffen die gemessene Temperatur gerade gut (' + f1(fc) + '° vorhergesagt).'
         : 'Die Modelle liegen gerade ' + f1(Math.abs(dlt)) + '° ' + (dlt > 0 ? 'zu hoch' : 'zu niedrig') + ' (' + f1(fc) + '° vorhergesagt, ' + f1(meas) + '° gemessen).';
       cmp = '<p class="ob-cmp">' + cmp + '</p>';
     }
     const when = w ? 'DWD ' + age(o.dwd.ts) : pv && pv.updated ? age(Date.parse(pv.updated)) : '';
-    return '<section class="sec ob-sec"><div class="sec-h"><h2>Gemessen</h2><span>' + when + '</span></div>' + cmp + own + '<div class="stats">' + st + '</div>' +
+    return '<section class="sec ob-sec"><div class="sec-h"><h2>Gemessen</h2><span>' + when + '</span></div>' + cmp + (extra || '') + own + '<div class="stats">' + st + '</div>' +
       '<p class="ob-src">Quellen: Deutscher Wetterdienst über Bright Sky; private Stationen von <a href="https://sensor.community" target="_blank" rel="noopener">Sensor.Community</a> (ODbL), offensichtliche Ausreißer herausgefiltert' + (s && !s.err ? '; Station ' + esc(s.name) + ' über Weather Underground' : '') + '.</p></section>';
   }
 

@@ -1,0 +1,22 @@
+plugins { id 'com.android.application' }
+// Build-Ausgaben außerhalb von OneDrive, Schlüssel nie im Repo
+if (project.hasProperty('outDir')) layout.buildDirectory = file(project.property('outDir'))
+android {
+    namespace 'de.wetterkonsens.widget'
+    compileSdk 34
+    defaultConfig { applicationId 'de.wetterkonsens.widget'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+    signingConfigs {
+        release {
+            if (System.getenv('WK_KEYSTORE')) {
+                storeFile file(System.getenv('WK_KEYSTORE')); storePassword System.getenv('WK_KEYPASS')
+                keyAlias 'widget'; keyPassword System.getenv('WK_KEYPASS')
+            }
+        }
+    }
+    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.release } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}

@@ -3,10 +3,13 @@
 Welche Pegel überwacht werden, steht nur in Home Assistant (nicht im öffentlichen Repo):
 /config/wetter_konsens/alarm.json   {"<Pegel-Id>": {"name": "Bach Ort", "stufen": [90, 130], "namen": ["Stufe 1", "Stufe 2"], "anstieg": 30}}
   Pegel-Id wie in pegel.json; stufen in cm (aufsteigend); namen freiwillig; anstieg = cm in 3 Stunden (freiwillig)
+Regen-Vorwarnung (freiwillig), Schlüssel "regen" in derselben Datei:
+  "regen": {"name": "Bach A und Bach B", "punkte": [[Breite, Länge], …], "mm6": 12, "mm1": 10, "pegel": ["<Pegel-Id>", …]}
+  Gemessener Regen (DWD-Radar) und Vorhersage zusammen: mm6 = Regen in 6 Stunden, mm1 = Regen in 1 Stunde (nur Radar)
 Ausgabe: JSON-Liste der neuen Meldungen, die die Automation verschickt. alarm-stand.json merkt sich, was schon gemeldet ist.
 Rohdaten der Betreiber, kein Ersatz für amtliche Warnungen.
 """
-import json, os, sys, time
+import gzip, json, os, statistics, sys, time, urllib.request
 from datetime import datetime, timedelta, timezone
 from wk_pegel import last_sunday
 
@@ -75,9 +78,85 @@ def check(pid, c, s, hist, end, st):
     return out
 
 
+MODELLE = ["icon_d2", "meteofrance_seamless", "ecmwf_ifs025", "ukmo_seamless"]
+
+
+def get(url):
+    req = urllib.request.Request(url, headers={"Accept-Encoding": "gzip", "User-Agent": "wetter-konsens"})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        b = r.read()
+        return json.loads(gzip.decompress(b) if r.headers.get("Content-Encoding") == "gzip" else b)
+
+
+def radar(punkte):
+    """Regen je 5 Minuten (mm) im Mittel der Punkte: letzte 6 Stunden bis +2 Stunden. {Zeit: mm}"""
+    summe = {}
+    for lat, lon in punkte:
+        for h in (6, 4, 2, 0):  # eine Abfrage liefert rund 2 Stunden
+            von = datetime.fromtimestamp(NOW - h * 3600 - 300, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            j = get("https://api.brightsky.dev/radar?lat=%s&lon=%s&distance=2000&format=plain&date=%s" % (lat, lon, von))
+            for f in j.get("radar", []):
+                v = [x for row in f["precipitation_5"] for x in row if x is not None]
+                if v:
+                    t = int(datetime.fromisoformat(f["timestamp"]).timestamp())
+                    summe.setdefault(t, {})[(lat, lon)] = sum(v) / len(v) / 100
+    return {t: sum(p.values()) / len(p) for t, p in summe.items()}
+
+
+def vorhersage(punkte):
+    """Regen je Stunde (mm), Median der Modelle in der Mitte der Punkte. {Ende der Stunde: mm}"""
+    lat, lon = (round(sum(p[i] for p in punkte) / len(punkte), 3) for i in (0, 1))
+    h = get("https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s&hourly=precipitation&models=%s"
+            "&forecast_hours=18&timeformat=unixtime" % (lat, lon, ",".join(MODELLE)))["hourly"]
+    out = {}
+    for i, t in enumerate(h["time"]):
+        v = [h[k][i] for k in h if k.startswith("precipitation") and h[k][i] is not None]
+        if v:
+            out[t] = statistics.median(v)
+    return out
+
+
+def regen(c, rad, vor, pegel, st):
+    """Viel Regen im Einzugsgebiet, bevor der Bach steigt. st merkt sich die letzte Meldung."""
+    ende = max(rad) if rad else NOW
+    # Radar bis +2 Stunden, danach die Vorhersage; die angebrochene Stunde anteilig
+    reihe = sorted(list(rad.items()) + [(t, mm * min(1, (t - ende) / 3600)) for t, mm in vor.items() if ende < t <= NOW + 12 * 3600])
+    if not reihe:
+        return []
+    def fenster(werte, dauer):  # größte Summe in einem gleitenden Fenster, das jetzt noch läuft oder erst kommt: (mm, Ende)
+        best = (0, NOW)
+        for t, _ in werte:
+            if t >= NOW - 900:
+                s = sum(mm for u, mm in werte if t - dauer < u <= t)
+                if s > best[0] + 0.05:
+                    best = (s, t)
+        return best
+    s6, e6 = fenster(reihe, 6 * 3600)
+    s1, e1 = fenster(sorted(rad.items()), 3600)
+    gefallen = sum(mm for t, mm in rad.items() if NOW - 6 * 3600 < t <= NOW)
+    grad = max(s6 / c.get("mm6", 12), s1 / c.get("mm1", 10))
+    stufe = 2 if grad >= 1.7 else 1 if grad >= 1 else 0
+    if stufe == 0:
+        if grad < 0.7:
+            st.pop("stufe", None)  # erst nach klarem Rückgang wieder scharf
+        return []
+    if stufe <= st.get("stufe", 0) and NOW - st.get("ts", 0) < 12 * 3600:
+        return []
+    st.update(stufe=stufe, ts=NOW)
+    kommt = lambda x: ("%.0f" % x)
+    if s1 / c.get("mm1", 10) >= s6 / c.get("mm6", 12):
+        was = "Starker Regen: rund %s mm in einer Stunde bis %s Uhr (Radar)." % (kommt(s1), uhrzeit(e1))
+    else:
+        was = "Rund %s mm in 6 Stunden bis %s Uhr, davon %s mm schon gefallen." % (kommt(s6), uhrzeit(e6), kommt(min(gefallen, s6)))
+    steht = ", ".join("%s %d cm" % (pegel[p]["w"] + " " + pegel[p]["n"], pegel[p]["v"]) for p in c.get("pegel", []) if p in pegel and pegel[p].get("v") is not None)
+    return [{"titel": "🌧️ %s: %s könnten steigen" % ("Sehr viel Regen" if stufe == 2 else "Viel Regen", c["name"]),
+             "text": was + (" Pegel jetzt: %s." % steht if steht else ""), "wichtig": stufe == 2, "tag": "pegel-regen", "link": APP}]
+
+
 def main():
     conf = load("alarm.json", {})
-    if not conf:
+    rc = conf.pop("regen", None)
+    if not conf and not rc:
         return []
     stand, out, logs = load("alarm-stand.json", {}), [], {}
     pegel = {s["id"]: s for s in load("pegel.json", {"s": []})["s"]}
@@ -86,6 +165,11 @@ def main():
         if land not in logs:
             logs[land] = load("verlauf-%s.json" % land, {"end": 0, "s": {}})
         out += check(pid, c, pegel.get(pid), logs[land]["s"].get(pid) or [], logs[land]["end"], stand.setdefault(pid, {}))
+    if rc:
+        try:
+            out += regen(rc, radar(rc["punkte"]), vorhersage(rc["punkte"]), pegel, stand.setdefault("regen", {}))
+        except Exception as e:  # die Vorwarnung darf den Pegel-Alarm nie aufhalten
+            print("Regen-Vorwarnung: %s" % e, file=sys.stderr)
     tmp = os.path.join(HERE, "alarm-stand.json.neu")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(stand, f)

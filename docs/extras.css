@@ -78,6 +78,19 @@
 .sk-bar { height: 4px; margin-top: 5px; border-radius: 2px; background: var(--rule2); max-width: 150px; }
 .sk-bar i { display: block; height: 100%; border-radius: 2px; background: var(--rain); }
 .sk-sw { margin-top: 8px; cursor: pointer; }
+.wg-steps { margin: 8px 0 0; padding-left: 22px; }
+.wg-steps li { margin: 0 0 16px; }
+.wg-steps .btn { display: inline-block; text-decoration: none; margin-bottom: 6px; }
+.wg-steps span { display: block; font-size: 14px; color: var(--muted); line-height: 1.4; }
+.st-ch { margin: 4px 0 16px; }
+.st-ch svg { display: block; width: 100%; height: auto; }
+.st-ch text { font-size: 11px; fill: var(--muted); }
+.st-ch .st-v { font-size: 13px; font-weight: 600; fill: var(--ink); }
+.st-l { fill: none; stroke: var(--rain); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.st-d { fill: var(--rain); }
+.st-g { stroke: var(--rule2); stroke-width: 1; }
+.st-c { margin: 0 0 16px; }
+.st-c .sk-note { margin-top: 4px; }
 .ob-own { margin: 4px 0 8px; font-size: 15.5px; font-weight: 600; display: flex; justify-content: space-between; }
 .ob-own span { font-weight: 400; font-size: 13px; color: var(--muted); }
 .stats + .ob-own { margin-top: 14px; }

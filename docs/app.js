@@ -237,6 +237,7 @@
       v.innerHTML = '<div class="hero"><div class="hero-top"><div class="place">' + (loc.gps ? PIN : '') + esc(locName(loc)) + '</div></div><div class="loading"><span class="spin">' + REFRESH + '</span>Frage ' + WK.SOURCES.length + ' Wetterquellen ab …</div></div>';
       return;
     }
+    applyCorr(loc);
     const cons = consOf(data);
     const evs = WK.events({ ...loc, name: locName(loc) }, data, cons, S.settings).filter(e => !isHidden(e));
     if (S.settings.big) { v.innerHTML = bigHtml(loc, data, cons, evs); return; }
@@ -283,7 +284,31 @@
   const obsBusy = {};
   const pwsOk = () => !!(S.settings.pwsId && S.settings.pwsKey);
   // gewählte Station für die große Zahl oben
-  const topSel = () => { const t = S.settings.topSt; return t == null ? (pwsOk() ? 'pws' : '') : t === 'pws' && !pwsOk() ? '' : t; };
+  const topSel = () => WK.topSel(S.settings);
+  // letzte Messwerte merken, damit sie beim Öffnen sofort da stehen (at: 0 = gleich neu laden)
+  function keepObs() {
+    const o = {}, sel = topSel();
+    for (const l of S.locs) { const x = S.obs[l.id]; if (x) o[l.id] = { ...x, at: 0, priv: x.priv && { ...x.priv, list: (x.priv.list || []).filter((s, i) => i < 10 || s.id === sel) } }; }
+    try { localStorage.setItem('wk-obs', JSON.stringify(o)); } catch (e) { /* nur bequemer, nicht nötig */ }
+  }
+  try { S.obs = JSON.parse(localStorage.getItem('wk-obs')) || {}; } catch (e) { S.obs = {}; }
+  // Verlauf und Anpassung an die Station (station.js). Ohne gewählte Station nur bei offenem Abschnitt und mit der DWD-Station
+  function station(loc) {
+    if (!window.WKStation || !loc) return null;
+    const sel = topSel(), can = sel === 'dwd' || (sel === 'pws' && !!topOf(loc)), open = !S.settings.big && !!(S.settings.open || {}).obs;
+    if (!open && !(can && S.settings.corr !== false)) return null;
+    const st = S.settings, use = can ? sel : 'dwd', pws = { id: st.pwsId, key: st.pwsKey }, l = { ...loc };
+    const again = () => { applyCorr(l); if (S.view === 'weather' && S.active === l.id) keepScroll(renderWeather); };
+    const hist = WKStation.history(l, use, pws, again);
+    const w = st.weighted ? (S.data[l.id] || {}).w : null;
+    const corr = can && st.corr !== false && !(st.weighted && !w) ? WKStation.correction(l, use, pws, w, hist, again) : null;
+    return { hist, corr, can, open };
+  }
+  function applyCorr(loc) {
+    const d = S.data[loc.id], s = station(loc); if (!d) return;
+    const c = S.settings.corr === false || !s || !s.can ? null : s.corr ? WK.corrOf(s.corr, S.settings) : d.corr || null;
+    if (JSON.stringify(d.corr || null) !== JSON.stringify(c)) { d.corr = c; consMemo.delete(d); WK.save('data_' + loc.id, d).catch(() => {}); }
+  }
   const topOf = loc => window.WKObs ? WKObs.top(S.obs[loc.id], topSel(), S.settings.topName) : null;
   const needObs = loc => { const o = S.obs[loc.id]; return !o || Date.now() - o.at > 10 * 6e4; };
   function obsHtml(loc, cons) {
@@ -292,12 +317,16 @@
     if (needObs(loc) && !obsBusy[loc.id]) {
       obsBusy[loc.id] = true;
       WKObs.load(loc, { id: S.settings.pwsId, key: S.settings.pwsKey, name: S.settings.pwsName }).then(r => {
-        S.obs[loc.id] = r;
+        // kurzer Netzausfall: alten Messwert behalten, solange er frisch genug ist
+        const old = S.obs[loc.id]; if (old) for (const k of ['dwd', 'priv']) if (!r[k] && old[k]) r = { ...r, [k]: old[k] };
+        S.obs[loc.id] = r; keepObs();
         if (S.view === 'weather' && S.active === loc.id) keepScroll(renderWeather);
         const sl = S.view === 'settings' && S.active === loc.id && $('#s_topSt'); if (sl) sl.innerHTML = topOptions();
       }).finally(() => { obsBusy[loc.id] = false; });
     }
-    return o ? WKObs.html(o, cons) : '';
+    const s = station(loc);
+    const extra = s && s.open && cons ? WKStation.chart(s.hist, cons.offset) + (s.can ? WKStation.corrHtml(s.corr, S.settings.corr !== false, topSel() === 'pws' ? S.settings.pwsName || (o && o.own && o.own.name) || 'deiner Station' : 'der DWD-Station') : '') : '';
+    return o ? WKObs.html(o, cons, extra) : '';
   }
   function keepScroll(fn) { const y = window.scrollY; fn(); window.scrollTo(0, y); }
 
@@ -313,7 +342,7 @@
       '<div class="hero-side">' + WK.iconFor(h.k, h.night) + '<div class="cond">' + WK.LABEL[h.k] + '</div>' +
       (today ? '<div class="hl">Heute ' + fmt(today.Tn.mean) + '° bis ' + fmt(today.Tx.mean) + '°</div>' : '') + '</div></div>' +
       '<p class="hero-line">' + esc(line) + '</p>' +
-      '<div class="hero-meta"><b>' + h.n + ' Quellen</b> sagen gerade ' + fmt(h.T.min) + '° bis ' + fmt(h.T.max) + '°, ' + (own ? 'im Schnitt ' + fmt(h.T.mean) + '°, ' : '') + (data.w ? 'nach Trefferquote gewichtet, ' : '') + (age < 1 ? 'eben aktualisiert' : 'Stand vor ' + age + ' Min.') + '</div>' +
+      '<div class="hero-meta"><b>' + h.n + ' Quellen</b> sagen gerade ' + fmt(h.T.min) + '° bis ' + fmt(h.T.max) + '°, ' + (own ? 'im Schnitt ' + fmt(h.T.mean) + '°, ' : '') + (data.w ? 'nach Trefferquote gewichtet, ' : '') + (data.corr ? 'an die Station angepasst, ' : '') + (age < 1 ? 'eben aktualisiert' : 'Stand vor ' + age + ' Min.') + '</div>' +
       (window.WKObs && S.obs[loc.id] ? WKObs.heroLine(S.obs[loc.id], own ? topSel() : '') : '') +
       plumeHtml(cons) + '</div>';
   }
@@ -691,6 +720,7 @@
     }
     if (id === 'set_limits') return 'Frost ' + String(st.frost).replace('-', '−') + ' °C, Hitze ' + st.heat + ' °C, Sturm ' + st.gust + ' km/h, Regen ' + st.rainDay + ' mm';
     if (id === 'set_pws') { const t = topSel(); return t === 'pws' ? 'Station ' + st.pwsId : t === 'dwd' ? 'nächste DWD-Station' : t ? 'private Station' + (st.topName ? ' in ' + st.topName : '') : 'keine, oben steht der Durchschnitt der Modelle'; }
+    if (id === 'set_widget') return 'Messwert, Regen und Pegel auf einen Blick';
     if (id === 'set_map') return st.mapEuOnly ? 'Prognose nur aus ICON-EU' : 'Prognose aus 6 Modellen';
     if (id === 'set_src') { const off = new Set(st.disabled || []); return WK.SOURCES.filter(s => !off.has(s.id)).length + ' von ' + WK.SOURCES.length + ' eingeschaltet'; }
     return '';
@@ -720,7 +750,7 @@
     p += sw('snow', st.snow, 'Schnee') + '</div>';
     // Rentnermodus: es gibt nur diesen einen Abschnitt, daher offen lassen
     h += md === 'big' ? '<h2 class="grp">Benachrichtigungen</h2>' + p : setFold('set_push', 'Benachrichtigungen', p);
-    h += stationHtml(st);
+    h += stationHtml(st) + widgetHtml();
     if (has('tune')) h += tuneHtml(st, sw, nu);
     if (md !== 'big') h += setFold('set_diag', 'Verbindung prüfen', '<p class="grp-note">Prüft jeden Server einzeln, falls etwas nicht lädt.</p><button class="btn sec" id="btnDiag">Jetzt prüfen</button><div id="diagOut"></div>');
     h += '</div><p class="muted" id="bgInfo" style="margin:14px 4px"></p></div>';
@@ -733,6 +763,32 @@
     const L = [['', 'Keine, Durchschnitt der Modelle']].concat(pwsOk() ? [['pws', 'Eigene Station ' + (S.settings.pwsName || S.settings.pwsId)]] : [], window.WKObs ? WKObs.choices(o) : []);
     if (!L.some(x => x[0] === sel)) L.push([sel, sel === 'dwd' ? 'Nächste DWD-Station' : 'Private Station' + (S.settings.topName ? ' in ' + S.settings.topName : '')]);
     return L.map(x => '<option value="' + esc(x[0]) + '"' + (x[0] === sel ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('');
+  }
+  // Android-Widget (Ordner widget-android): die App übergibt Ort, Station und gemerkte Pegel per Link, alles bleibt auf dem Gerät
+  function widgetHtml() {
+    if (!/Android/i.test(navigator.userAgent)) return '';
+    widgetLink();
+    return setFold('set_widget', 'Widget für den Startbildschirm', '<p class="grp-note">Zeigt Messwert, Regen in den nächsten 2 Stunden und bis zu 3 gemerkte Pegel, ohne die App zu öffnen.</p>' +
+      '<ol class="wg-steps"><li><a class="btn sec" href="widget/wetter-konsens-widget.apk" download>Widget-App laden</a><span>Datei öffnen und installieren. Android fragt dabei, ob dein Browser Apps installieren darf.</span></li>' +
+      '<li><a class="btn" id="btnWidget" href="#">Ans Widget übergeben</a><span>Gibt Ort, Station und Pegel weiter. Nach Änderungen hier noch einmal tippen.</span></li>' +
+      '<li><span>In der Widget-App auf „Widget auf den Startbildschirm legen“ tippen.</span></li></ol>');
+  }
+  async function widgetLink() {
+    const loc = S.locs.find(l => l.id === S.active); if (!loc) return;
+    const st = S.settings, sel = topSel(), P = window.WKPegel, ids = P ? P.favs() : [], favs = [];
+    const c = { name: locName(loc), lat: loc.lat, lon: loc.lon, sel, topName: st.topName || '', favs };
+    if (sel === 'pws') c.pws = { id: st.pwsId, key: st.pwsKey, name: st.pwsName || '' };
+    const set = () => { const a = $('#btnWidget'); if (a) a.href = 'wetterkonsens://setup?c=' + btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(c)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+    set();
+    if (!ids.length) return;
+    const wsv = ids.filter(id => /^[0-9a-f-]{36}$/.test(id));
+    const [L, W] = await Promise.all([P.levels().catch(() => []), wsv.length ? fetch('https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json?ids=' + wsv.join(',')).then(r => r.json()).catch(() => []) : []]);
+    const cap1 = s => String(s || '').toLowerCase().replace(/(^|[\s-])\S/g, x => x.toUpperCase());
+    for (const id of ids) {
+      const l = L.find(x => 'land-' + x.id === id), w = W.find(x => x.uuid === id);
+      if (favs.length < 3 && (l || w)) favs.push({ id, name: l ? l.w + ' ' + l.n : cap1((w.water || {}).longname) + ' ' + cap1(w.longname) });
+    }
+    set();
   }
   function stationHtml(st) {
     const loc = S.locs.find(l => l.id === S.active);
@@ -790,9 +846,14 @@
       if (!!(S.settings.open || {})[f] === e.target.open) return;
       S.settings.open = { ...(S.settings.open || {}), [f]: e.target.open };
       WK.save('settings', S.settings);
-      if (f === 'models' && e.target.open) keepScroll(renderWeather); // Rangliste jetzt laden
+      if ((f === 'models' || f === 'obs') && e.target.open) keepScroll(renderWeather); // Rangliste jetzt laden
     }, true);
     $('#view-weather').addEventListener('change', e => {
+      if (e.target.matches('[data-corr]')) {
+        S.settings.corr = e.target.checked; WK.save('settings', S.settings); keepScroll(renderWeather);
+        const b = document.querySelector('[data-corr]'); if (b) b.focus({ preventScroll: true });
+        return;
+      }
       if (!e.target.matches('[data-weighted]')) return;
       S.settings.weighted = e.target.checked; WK.save('settings', S.settings);
       applyWeights(); keepScroll(renderWeather);
@@ -888,12 +949,13 @@
       } else if (k.startsWith('feat_')) S.settings.feat = { ...(S.settings.feat || {}), [k.slice(5)]: e.target.checked };
       else if (e.target.type === 'checkbox') S.settings[k] = e.target.checked;
       else if (e.target.type === 'number') S.settings[k] = parseFloat(e.target.value);
-      else if (k === 'pwsId' || k === 'pwsKey' || k === 'pwsName') { S.settings[k] = e.target.value.trim(); if (k === 'pwsId') S.settings[k] = S.settings[k].toUpperCase(); S.obs = {}; if (k !== 'pwsName' && pwsOk()) S.settings.topSt = 'pws'; const sl = $('#s_topSt'); if (sl) sl.innerHTML = topOptions(); const l = S.locs.find(x => x.id === S.active); if (l) obsHtml(l, null); }
+      else if (k === 'pwsId' || k === 'pwsKey' || k === 'pwsName') { S.settings[k] = e.target.value.trim(); if (k === 'pwsId') S.settings[k] = S.settings[k].toUpperCase(); S.obs = {}; if (k !== 'pwsName' && pwsOk()) S.settings.topSt = 'pws'; widgetLink(); const sl = $('#s_topSt'); if (sl) sl.innerHTML = topOptions(); const l = S.locs.find(x => x.id === S.active); if (l) obsHtml(l, null); }
       else if (k === 'topSt') {
         // private Stationen haben keinen Namen: Ort aus den Koordinaten holen
         const v = e.target.value, c = v.startsWith('sc:') ? v.slice(3).split(',').map(Number) : null;
-        S.settings.topSt = v; S.settings.topName = '';
+        S.settings.topSt = v; S.settings.topName = ''; S.data[S.active] && applyCorr({ id: S.active, ...(S.locs.find(x => x.id === S.active) || {}) });
         if (c) { const n = await reverse(c[0], c[1]).catch(() => ''); if (S.settings.topSt === v) S.settings.topName = n && !/^-?\d/.test(n) ? n.replace(/^(Stadt|Gemeinde|Hansestadt) /, '') : ''; }
+        widgetLink();
       }
       else S.settings[k] = e.target.value;
       await WK.save('settings', S.settings);

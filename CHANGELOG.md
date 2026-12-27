@@ -11,6 +11,15 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v44 – 27.12.2026 – ManagerLol4 (mit Claude)
+- **Messwert sofort da**: Der letzte Wert deiner Station steht beim Öffnen gleich oben und wird dann aktualisiert.
+- **Letzte 24 Stunden** als Kurve mit Regen, tiefstem und höchstem Wert, unter „Gemessen“ (DWD-Station oder eigene Station).
+- **Vorhersage an die Station anpassen**: Die App vergleicht Vorhersagen und Messwerte und gleicht den typischen Fehler je Tageszeit aus,
+  aber nur, wenn das im Test wirklich hilft. Schalter unter „Gemessen“.
+- **Android-Widget**: Messwert, Regen in den nächsten 2 Stunden und bis zu 3 gemerkte Pegel (Einstellungen → Widget für den Startbildschirm).
+- Technik: neu `docs/station.js` (Verlauf, Anpassung), `data.corr` und `topSel/corrOf` in `docs/core.js`; neu `widget-android/` (Java ohne Bibliotheken,
+  `build.ps1` baut und legt die APK nach `docs/widget/`). `homeassistant/wk_pegel_alarm.py`: Regen-Vorwarnung für Einzugsgebiete (Schlüssel `regen` in `alarm.json`).
+
 ## v43 – 27.12.2026 – ManagerLol4 (mit Claude)
 - **Station für alle auswählbar**: Einstellungen → „Wetterstation in der Nähe“. Zur Wahl stehen die nächste DWD-Station und private Stationen
   von Sensor.Community im Umkreis. Dafür braucht man keinen Schlüssel.

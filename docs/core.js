@@ -45,6 +45,7 @@
     big: false,              // Ansicht „Leicht lesbar“: große Schrift, nur das Wichtigste (hat Vorrang vor extended/feat)
     feat: {},              // einzelne Zusatzfunktionen ohne Erweiterten Modus: env (Umwelt), models (Modellvergleich), mapx (Karten-Extras), tune (Feineinstellungen)
     weighted: false,         // bessere Modelle bei der Temperatur stärker zählen (Gewichte aus skill.js)
+    corr: true,              // Temperatur an die gewählte Station anpassen, wenn es im Test hilft (station.js)
     topSt: null, topName: '', // gewählte Station für die Zahl oben (siehe WKObs.top); null = eigene Station, falls eingetragen
     pwsId: '', pwsKey: '', pwsName: '',   // eigene Wetterstation bei Weather Underground; bleibt nur auf diesem Gerät
     favorites: [],           // Lieblingsmodelle (Quellen-IDs) für den Vergleich
@@ -143,6 +144,10 @@
   // Version der gespeicherten Wetterdaten: ältere Daten (ohne Wind/Luftfeuchte) werden neu geholt
   const DATA_VERSION = 2;
   function dayKey(epoch, off) { return new Date((epoch + off) * 1000).toISOString().slice(0, 10); }
+  // gewählte Station: '' (keine) | 'dwd' | 'pws' | 'sc:Breite,Länge'
+  function topSel(s) { const ok = !!(s.pwsId && s.pwsKey), t = s.topSt; return t == null ? (ok ? 'pws' : '') : t === 'pws' && !ok ? '' : t; }
+  // Anpassung an die Station aus dem Speicher, falls sie zur Auswahl passt und hilft
+  function corrOf(c, s) { const t = topSel(s); return s.corr !== false && c && c.use && (t === 'pws' || t === 'dwd') && c.tag === (t === 'pws' ? s.pwsId : 'dwd') + (s.weighted ? '+' : '') ? c.c : null; }
   function localHour(epoch, off) { return new Date((epoch + off) * 1000).getUTCHours(); }
 
   // ---------- Abruf ----------
@@ -263,7 +268,7 @@
     const off = settings.disabled || [];
     const om = OM_MODELS.map(m => m.id).filter(id => !off.includes(id));
     const status = {};
-    const [omR, yrR, alR, niR, mxR, raR, skR] = await Promise.allSettled([
+    const [omR, yrR, alR, niR, mxR, raR, skR, coR] = await Promise.allSettled([
       fetchOpenMeteo(loc, om),
       off.includes('yr') ? Promise.resolve(null) : fetchYr(loc),
       settings.dwd ? fetchAlerts(loc) : Promise.resolve([]),
@@ -271,6 +276,7 @@
       off.includes('mosmix') ? Promise.resolve([]) : fetchMosmix(loc),
       fetchRadar(loc),
       settings.weighted ? load('skill_' + loc.id, null) : null,
+      load('corr_' + loc.id, null),
     ]);
     const nina = niR.status === 'fulfilled' ? niR.value.list : [];
     if (niR.status === 'fulfilled') status.nina = 'ok'; else status.nina = 'Fehler: ' + niR.reason.message;
@@ -299,7 +305,7 @@
       }
       if (omR.status !== 'fulfilled' && prev.offset != null) { offset = prev.offset; tz = prev.tz; }
     }
-    return { v: DATA_VERSION, fetched: Date.now(), offset, tz, series, alerts, nina, status, kept, radar: raR.status === 'fulfilled' ? raR.value : null, w: (skR.value && skR.value.w) || null };
+    return { v: DATA_VERSION, fetched: Date.now(), offset, tz, series, alerts, nina, status, kept, radar: raR.status === 'fulfilled' ? raR.value : null, w: (skR.value && skR.value.w) || null, corr: corrOf(coR.value, settings) };
   }
 
   // Punktvorhersage für einen angetippten Kartenpunkt: wenige Quellen, nur 3 Tage
@@ -387,6 +393,13 @@
     const off = data.offset;
     const ids = Object.keys(data.series);
     const wt = arr => data.w ? arr.map(p => data.w[p.id] || 1) : null;
+    // Anpassung an die Station: mittlerer Fehler je UTC-Stunde abziehen; sh merkt sich, um wie viel verschoben wurde
+    const shift = (s, hours) => {
+      if (!data.corr || !s) return s;
+      const d = -hours.reduce((a, h) => a + data.corr[h], 0) / hours.length;
+      return { ...s, mean: s.mean + d, min: s.min + d, max: s.max + d, sh: d };
+    };
+    const utc = l => l.map(h => (((h - Math.round(off / HOUR)) % 24) + 24) % 24);
     // Stündlich: nächste 48 Std.
     const start = Math.floor(nowTs / HOUR) * HOUR;
     const byHour = {};
@@ -396,7 +409,7 @@
     }
     const hourly = Object.keys(byHour).map(Number).sort((a, b) => a - b).map(ts => {
       const arr = byHour[ts];
-      const T = stats(arr.map(p => p.t), wt(arr)), P = stats(arr.map(p => p.p)), G = stats(arr.map(p => p.g)), C = stats(arr.map(p => p.c));
+      const T = shift(stats(arr.map(p => p.t), wt(arr)), [Math.floor(ts / HOUR) % 24]), P = stats(arr.map(p => p.p)), G = stats(arr.map(p => p.g)), C = stats(arr.map(p => p.c));
       const withP = arr.filter(p => p.p != null);
       const pp = withP.length ? Math.round(100 * withP.filter(p => p.p >= 0.1).length / withP.length) : 0;
       // Windrichtung: Mittel über Vektoren (sonst ergäbe 350° und 10° fälschlich 180°)
@@ -422,7 +435,7 @@
       const pp = withP.length ? Math.round(100 * withP.filter(d => d.p >= 0.5).length / withP.length) : 0;
       const cats = arr.map(d => d.k);
       const share = c => cats.filter(x => x === c).length / (cats.length || 1);
-      const Tx = stats(arr.map(d => d.tmax), wt(arr)), Tn = stats(arr.map(d => d.tmin), wt(arr));
+      const Tx = shift(stats(arr.map(d => d.tmax), wt(arr)), utc([13, 14, 15])), Tn = shift(stats(arr.map(d => d.tmin), wt(arr)), utc([5, 6, 7]));
       let k2;
       if (share('thunder') >= 0.3) k2 = 'thunder';
       else if (pp >= 50) k2 = share('snow') + share('sleet') >= 0.4 ? (share('sleet') > share('snow') ? 'sleet' : 'snow') : share('showers') > share('rain') ? 'showers' : 'rain';
@@ -653,7 +666,7 @@
   }
 
   root.WK = {
-    SOURCES, OM_MODELS, DEFAULT_SETTINGS, LABEL, DATA_VERSION, fetchAll, fetchPoint, consensus, nowcast, events, iconFor, dayName, dayKey,
+    SOURCES, OM_MODELS, DEFAULT_SETTINGS, LABEL, DATA_VERSION, fetchAll, fetchPoint, consensus, nowcast, topSel, corrOf, events, iconFor, dayName, dayKey,
     fmt, load, save, checkAndNotify, localHour,
   };
 })(typeof self !== 'undefined' ? self : this);
