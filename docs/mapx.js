@@ -107,17 +107,18 @@
     if (a.status !== 'fulfilled' && b.status !== 'fulfilled') throw a.reason;
     return { type: 'FeatureCollection', features: wsv.concat(b.value || []) };
   });
+  const amp = s => { const a = window.WKPegel && WKPegel.ampel(s); return a ? { amp: a.c, ampT: a.t } : { amp: '' }; };
   const loadLand = async wsv => (await WKPegel.land(wsv)).s.map(s => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lo, s.la] },
-    properties: { k: s.k, water: s.w, name: s.n, v: s.v, unit: 'cm', lab: s.v == null ? s.w : s.v + ' cm', txt: s.txt, link: s.link, st: s.st, ts: s.ts, d: s.d, dh: s.dh, stt: s.stt } }));
+    properties: { k: s.k, water: s.w, name: s.n, v: s.v, unit: 'cm', lab: s.v == null ? s.w : s.v + ' cm', txt: s.txt, link: s.link, st: s.st, ts: s.ts, d: s.d, dh: s.dh, stt: s.stt, ...amp(s) } }));
   const loadWsv = async () => {
-    const d = await getJson('https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json?includeTimeseries=true&includeCurrentMeasurement=true&timeseries=W');
+    const d = await getJson('https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json?includeTimeseries=true&includeCurrentMeasurement=true&includeCharacteristicValues=true&timeseries=W');
     const features = [];
     for (const s of d) {
       const ts = (s.timeseries || [])[0], m = ts && ts.currentMeasurement;
       if (s.longitude == null || s.latitude == null || !m || m.value == null) continue;
       const unit = ts.unit || 'cm';
       features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.longitude, s.latitude] },
-        properties: { k: 'wsv', water: tc(s.water && s.water.longname), name: tc(s.longname), v: m.value, unit, lab: Math.round(m.value) + ' ' + unit, st: m.stateMnwMhw || 'unknown', ts: m.timestamp } });
+        properties: { k: 'wsv', water: tc(s.water && s.water.longname), name: tc(s.longname), v: m.value, unit, lab: Math.round(m.value) + ' ' + unit, st: m.stateMnwMhw || 'unknown', ts: m.timestamp, ...amp({ v: m.value, st: m.stateMnwMhw || 'unknown', ...(window.WKPegel ? WKPegel.kenn(ts) : {}) }) } });
     }
     return features;
   };
@@ -156,7 +157,7 @@
     return '<div class="mx-h">' + esc(p.water) + '</div><div class="mx-s">' + esc(p.name) + '</div>' +
       (window.WKPegel ? row('Art', esc(WKPegel.ONE[p.k])) : '') + (p.v != null ? row('Wasserstand', esc(fmt(+p.v)) + ' ' + esc(p.unit)) : '') +
       (p.d != null ? row('Trend', (+p.d > 0 ? '+' : +p.d < 0 ? '−' : '±') + esc(fmt(Math.abs(+p.d))) + ' cm in ' + esc(p.dh) + ' Std.') : '') +
-      row('Einstufung', esc(p.stt ? p.stt : p.txt && (p.v == null || p.st === 'lhp') ? p.txt : STATE[p.st] || STATE.unknown)) + (p.ts ? row('Gemessen', esc(when(p.ts))) : '') +
+      row('Einstufung', esc(p.ampT ? p.ampT : p.stt ? p.stt : p.txt && (p.v == null || p.st === 'lhp') ? p.txt : STATE[p.st] || STATE.unknown)) + (p.ts ? row('Gemessen', esc(when(p.ts))) : '') +
       (p.link ? '<div class="mx-r"><a href="' + esc(p.link) + '" target="_blank" rel="noopener">Pegel beim Betreiber ↗</a></div>' : '');
   }
   function damPop(p) {
@@ -182,7 +183,7 @@
       layers: () => [
         { id: 'mx-gauges', type: 'circle', paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, ['match', ['get', 'st'], ['unknown', 'out-dated', 'commented'], 2.5, 3.5], 10, ['match', ['get', 'st'], ['unknown', 'out-dated', 'commented'], 5, 7]],
-          'circle-color': ['match', ['get', 'st'], ['high', 'lhp', 'info1', 'info2', 'info3'], '#ff6b6b', 'normal', '#6c9cff', 'low', '#a3abb6', '#5d6570'],
+          'circle-color': ['match', ['get', 'amp'], 'g', '#4cc26a', 'y', '#ffd23f', 'r', '#ff5252', '#5d6570'],
           'circle-opacity': ['match', ['get', 'st'], ['unknown', 'out-dated', 'commented'], 0.7, 0.95],
           'circle-stroke-color': '#15181d', 'circle-stroke-width': 1 } },
         { id: 'mx-gauges-lab', type: 'symbol', minzoom: 8,
@@ -207,7 +208,7 @@
       layers: () => [
         { id: 'mx-dams', type: 'circle', paint: {
           'circle-radius': ['interpolate', ['linear'], ['sqrt', ['get', 'cap']], 0, 4, 14, 17],
-          'circle-color': ['case', ['<', ['get', 'pc'], 0], '#5d6570', ['<', ['get', 'pc'], 40], '#f0a640', ['<=', ['get', 'pc'], 80], '#6c9cff', '#a8c8ff'],
+          'circle-color': ['case', ['<', ['get', 'pc'], 0], '#5d6570', ['<', ['get', 'pc'], 40], '#ff5252', ['<', ['get', 'pc'], 70], '#ffd23f', '#4cc26a'],
           'circle-opacity': 0.85, 'circle-stroke-color': '#e6ebef', 'circle-stroke-width': 1, 'circle-stroke-opacity': 0.7 } },
         { id: 'mx-dams-lab', type: 'symbol', minzoom: 7,
           layout: { 'text-field': ['get', 'lab'], 'text-font': FONT, 'text-size': 11, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-padding': 4 },

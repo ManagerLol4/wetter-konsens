@@ -35,6 +35,10 @@
 .wt-st.norm { color: var(--muted); font-weight: 500; }
 .wt-st.low { color: var(--warn); }
 .wt-st.high { color: var(--severe); }
+.wt-st.amp { color: var(--ink); }
+.wt-st.amp::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 50%; background: var(--ok); }
+.wt-st.amp.y::before { background: var(--sun); }
+.wt-st.amp.r::before { background: var(--severe); }
 .wt-st.old { color: var(--muted); font-weight: 500; }
 .wt-gw.open .wt-g { padding-bottom: 6px; }
 .wt-det { padding: 10px 12px 12px; margin-bottom: 10px; background: var(--sheet); border-radius: 10px; }
@@ -83,6 +87,9 @@
 .wt-rp small { font: 400 13px var(--sans); color: var(--muted); }
 .wt-bar { height: 6px; background: var(--rule2); margin: 7px 0 6px; border-radius: 1px; overflow: hidden; }
 .wt-bar i { display: block; height: 100%; background: var(--rain); }
+.wt-bar i.g { background: var(--ok); }
+.wt-bar i.y { background: var(--sun); }
+.wt-bar i.r { background: var(--severe); }
 .wt-rs { font-size: 13px; color: var(--muted); line-height: 1.4; }
 
 @media (min-width: 760px) {

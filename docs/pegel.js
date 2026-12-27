@@ -57,6 +57,28 @@
   // nur frische Datei verwenden; fehlt sie, gibt es eben nur die Hochwasserlage
   const levels = async () => { const j = await json('pegel.json'); return Date.now() - Date.parse(j.updated) > 6 * 36e5 ? [] : j.s.map(s => { const st = state(s), i = /^info/.test(st) ? +st.slice(4) : 0; return { ...s, st, stt: i && s.il ? s.il[i - 1] : '' }; }); };
 
+  // Ampel: c = g (gut), y (mittel), r (schlecht), t = Text. Pegel: grün rund um den Mittelwasserstand (MW), rot ab mittlerem Niedrig- (MNW) oder
+  // Hochwasser (MHW) bzw. ab dem ersten Warnwert; gelb das untere Viertel zwischen MNW und MW und die obere Hälfte zwischen MW und MHW
+  // Ohne amtliche Kennwerte, aus den eigenen Messreihen: [rot bis, gelb bis, gelb ab] in cm
+  const EIGEN = { 'wv-SLUH': [12, 14, 65], 'nw-2736633000100': [14, 16, 65] };
+  function ampel(s) {
+    const v = s.v, e = EIGEN[s.id];
+    if (s.st === 'out-dated') return null;
+    if (/^info/.test(s.st) || s.st === 'high') return { c: 'r', t: s.stt || 'Hochwasser' };
+    if (s.st === 'lhp') return { c: 'r', t: s.txt || 'Hochwasser' };
+    if (s.st === 'low') return { c: 'r', t: 'Niedrigwasser' };
+    if (v == null) return s.st === 'normal' ? { c: 'g', t: s.txt || 'kein Hochwasser' } : null;
+    if (e && v <= e[0]) return { c: 'r', t: 'sehr niedrig' };
+    const mw = s.mw != null ? s.mw : s.mnw != null && s.mhw != null ? s.mnw + 0.2 * (s.mhw - s.mnw) : null;
+    if (e ? v <= e[1] : mw != null && s.mnw != null && v < s.mnw + 0.25 * (mw - s.mnw)) return { c: 'y', t: 'eher niedrig' };
+    if (e ? v >= e[2] : mw != null && s.mhw != null ? v > mw + 0.5 * (s.mhw - mw) : s.inf && v >= 0.8 * s.inf[0]) return { c: 'y', t: 'erhöht' };
+    return s.st === 'normal' || mw != null ? { c: 'g', t: 'normal' } : null;
+  }
+  // Talsperren: voll ist gut
+  const damAmpel = pc => pc == null ? null : pc >= 70 ? { c: 'g', t: 'gut gefüllt' } : pc >= 40 ? { c: 'y', t: 'mittel' } : { c: 'r', t: 'niedrig' };
+  // Kennwerte aus einer Antwort von PEGELONLINE
+  const kenn = ts => { const o = {}; for (const c of ts.characteristicValues || []) if (/^(MNW|MW|MHW)$/.test(c.shortname) && c.value != null) o[c.shortname.toLowerCase()] = c.value; return o; };
+
   // gemerkte Pegel (Stern): stehen immer oben, auch wenn sie weiter weg sind
   const FAV = 'wk-pegel-fav';
   let favs = [];
@@ -125,5 +147,5 @@
     return [...m].sort((x, y) => x[0] - y[0]);
   }
 
-  window.WKPegel = { damHistory, KINDS, ONE, has: k => on.has(k), kinds: () => [...on], toggle, levels, land, warm, history, forecast, PORTAL, favs: () => favs, isFav: id => favs.includes(id), toggleFav };
+  window.WKPegel = { ampel, damAmpel, kenn, damHistory, KINDS, ONE, has: k => on.has(k), kinds: () => [...on], toggle, levels, land, warm, history, forecast, PORTAL, favs: () => favs, isFav: id => favs.includes(id), toggleFav };
 })();

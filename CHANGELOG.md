@@ -11,6 +11,12 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v50 – 27.12.2026 – ManagerLol4 (mit Claude)
+- **Ampelfarben** für Pegel und Talsperren, in der Liste und auf der Karte, immer mit Text dazu.
+  Pegel: Grün = üblicher Stand, Gelb = eher niedrig oder erhöht, Rot = Niedrig- oder Hochwasser. Talsperren: Grün ab 70 %, Gelb ab 40 %, darunter Rot.
+- Pegel ohne Kennwerte bleiben ohne Farbe; ohne Zentimeterwert heißt Grün nur „kein Hochwasser gemeldet“.
+- Technik: `ampel()` und `damAmpel()` in `docs/pegel.js` (dort stehen die Grenzen), genutzt von `water.js` und `mapx.js`.
+
 ## v49 – 27.12.2026 – ManagerLol4 (mit Claude)
 - **Ausblick für Bäche und kleine Flüsse in NRW** (3 Tage) in der Pegelkurve: gepunktet der wahrscheinlichste Stand, dunkle Fläche = da landet er meistens, helle Fläche = ungünstiger Fall.
 - **Ausblick für Talsperren** (30 Tage), eigener Knopf „Ausblick“ und in den anderen Zeiträumen. Geht ab 45 Tagen Aufzeichnung, also zunächst nur beim Wupperverband.

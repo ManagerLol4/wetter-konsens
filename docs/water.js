@@ -75,16 +75,16 @@
     const L = await WKPegel.land(wsv);
     return { updated: L.updated, list: L.s.map(s => ({
       uuid: s.v == null ? s.id : 'land-' + s.id, land: s.v == null ? null : s.id.slice(0, 2), k: s.k, txt: s.txt, link: s.link, name: s.n, water: s.w, lat: s.la, lon: s.lo, dist: km(loc.lat, loc.lon, s.la, s.lo),
-      W: { v: s.v, ts: s.ts, state: s.st, unit: 'cm' }, Q: null, trend: s.d != null ? { d: s.d, h: s.dh } : null, inf: s.inf, il: s.il, erf: s.erf || 0, stt: s.stt,
+      W: { v: s.v, ts: s.ts, state: s.st, unit: 'cm' }, Q: null, trend: s.d != null ? { d: s.d, h: s.dh } : null, inf: s.inf, il: s.il, erf: s.erf || 0, stt: s.stt, amp: WKPegel.ampel(s),
     })).filter(s => s.dist <= 30 || WKPegel.isFav(s.uuid)) };
   }
   async function loadWsv(loc) {
-    const q = r => PO + '.json?latitude=' + loc.lat.toFixed(4) + '&longitude=' + loc.lon.toFixed(4) + '&radius=' + r + '&includeTimeseries=true&includeCurrentMeasurement=true';
+    const q = r => PO + '.json?latitude=' + loc.lat.toFixed(4) + '&longitude=' + loc.lon.toFixed(4) + '&radius=' + r + '&includeTimeseries=true&includeCurrentMeasurement=true&includeCharacteristicValues=true';
     let radius = 30, st = await getJson(q(30));
     if (!st.length) { radius = 80; st = await getJson(q(80)); }
     // gemerkte Pegel außerhalb des Umkreises dazuholen
     const fav = id => !!window.WKPegel && WKPegel.isFav(id), far = (window.WKPegel ? WKPegel.favs() : []).filter(id => /^[0-9a-f-]{36}$/.test(id) && !st.some(s => s.uuid === id));
-    if (far.length) st = st.concat(await getJson(PO + '.json?ids=' + far.join(',') + '&includeTimeseries=true&includeCurrentMeasurement=true').catch(() => []));
+    if (far.length) st = st.concat(await getJson(PO + '.json?ids=' + far.join(',') + '&includeTimeseries=true&includeCurrentMeasurement=true&includeCharacteristicValues=true').catch(() => []));
     const all = st.filter(s => s.latitude != null).map(s => ({ w: tc(s.water && s.water.longname), la: s.latitude, lo: s.longitude }));
     const list = st.filter(s => s.latitude != null && (s.timeseries || []).some(t => t.shortname === 'W'))
       .map(s => {
@@ -94,6 +94,7 @@
           uuid: s.uuid, k: 'wsv', lat: s.latitude, lon: s.longitude, name: tc(s.longname), water: tc(s.water && s.water.longname), km: s.km, agency: tc(s.agency),
           dist: km(loc.lat, loc.lon, s.latitude, s.longitude),
           W: { v: wc.value, ts: wc.timestamp, state: wc.stateMnwMhw || 'unknown', unit: w.unit || 'cm' },
+          amp: window.WKPegel && wc.value != null ? WKPegel.ampel({ v: wc.value, st: wc.stateMnwMhw || 'unknown', ...WKPegel.kenn(w) }) : null,
           Q: qc && qc.value != null ? { v: qc.value, unit: qq.unit || 'm³/s' } : null,
         };
       })
@@ -196,7 +197,7 @@
   function gaugesHtml(g) {
     const head = '<section class="sec wt"><div class="sec-h"><h2>Pegel in der Nähe</h2><span>antippen für Verlauf, Stern zum Merken</span></div>';
     const lands = window.WKPegel && g && g.list ? Object.keys(WKPegel.PORTAL).filter(k => g.list.some(s => s.land === k)) : [];
-    const note = '<p class="wt-note">Bundeswasserstraßen: PEGELONLINE (WSV). Bäche und Flüsse: Datenquelle <a href="https://www.hochwasserzentralen.de" target="_blank" rel="noopener">www.hochwasserzentralen.de</a>' + (g && g.updated ? ', Stand ' + new Date(g.updated).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '') + '. ' + (lands.length ? 'Wasserstände: ' + lands.map(k => '<a href="' + WKPegel.PORTAL[k][1] + '" target="_blank" rel="noopener">' + esc(WKPegel.PORTAL[k][0]) + '</a>').join(', ') + '. Ohne Zentimeterangabe gibt es' : 'Dort gibt es') + ' nur die Hochwasserlage, den Messwert zeigt der Link beim Land. Ungeprüfte Rohdaten.</p>';
+    const note = '<p class="wt-note">Grün: üblicher Stand, Gelb: eher niedrig oder erhöht, Rot: Niedrig- oder Hochwasser. Ohne Zentimeterangabe heißt Grün nur, dass kein Hochwasser gemeldet ist. Bundeswasserstraßen: PEGELONLINE (WSV). Bäche und Flüsse: Datenquelle <a href="https://www.hochwasserzentralen.de" target="_blank" rel="noopener">www.hochwasserzentralen.de</a>' + (g && g.updated ? ', Stand ' + new Date(g.updated).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '') + '. ' + (lands.length ? 'Wasserstände: ' + lands.map(k => '<a href="' + WKPegel.PORTAL[k][1] + '" target="_blank" rel="noopener">' + esc(WKPegel.PORTAL[k][0]) + '</a>').join(', ') + '. Ohne Zentimeterangabe gibt es' : 'Dort gibt es') + ' nur die Hochwasserlage, den Messwert zeigt der Link beim Land. Ungeprüfte Rohdaten.</p>';
     if (!g || !g.ok) return head + '<p class="wt-msg">Pegeldaten gerade nicht erreichbar.</p>' + RETRY + '</section>';
     const P = window.WKPegel, cnt = k => g.list.filter(s => s.k === k).length;
     const chips = P ? '<div class="wt-chips" role="group" aria-label="Gewässerarten">' + P.KINDS.map(([k, l]) =>
@@ -206,7 +207,7 @@
     const hits = g.list.filter(s => !P || P.has(s.k) || isFav(s)).sort((a, b) => isFav(b) - isFav(a) || a.dist - b.dist), max = limit + hits.filter(isFav).length;
     if (!hits.length) return head + chips + miss + '<p class="wt-msg">' + (P && !P.kinds().length ? 'Wähle oben mindestens eine Gewässerart aus.' : 'Für diese Auswahl gibt es in der Nähe keinen Pegel.') + '</p>' + note + '</section>';
     const rows = hits.slice(0, max).map(s => {
-      const st = s.stt ? [s.stt, 'high'] : s.W.state === 'lhp' ? [s.txt, 'high'] : s.W.v == null && s.txt ? [s.txt, 'norm'] : STATE[s.W.state], isOpen = open.has(s.uuid);
+      const st = s.amp ? [s.amp.t, 'amp ' + s.amp.c] : s.stt ? [s.stt, 'high'] : s.W.state === 'lhp' ? [s.txt, 'high'] : s.W.v == null && s.txt ? [s.txt, 'norm'] : STATE[s.W.state], isOpen = open.has(s.uuid);
       const age = s.W.ts ? (Date.now() - Date.parse(s.W.ts)) / 36e5 : null;
       let trend = '';
       if (s.trend) {
@@ -426,12 +427,12 @@
       const w = pc == null ? 0 : Math.max(0, Math.min(100, pc));
       const vol = r.volume_hm3 != null && r.capacity_hm3 != null ? fmt(r.volume_hm3, 1) + ' von ' + fmt(r.capacity_hm3, 1) + ' Mio. m³' : r.capacity_hm3 != null ? 'Stauraum ' + fmt(r.capacity_hm3, 1) + ' Mio. m³' : '';
       const meta = [kmTxt(r.dist) + ' entfernt', r.operator, r.date ? 'Stand ' + dDE(r.date) : ''].filter(Boolean).join(', ');
-      const isOpen = open.has('dam-' + r.id);
+      const isOpen = open.has('dam-' + r.id), am = window.WKPegel ? WKPegel.damAmpel(pc) : null;
       return '<div class="wt-r"><button class="wt-rb" data-wt-dam="' + esc(r.id) + '" aria-expanded="' + isOpen + '"><span class="wt-rh"><span class="wt-rn">' + esc(r.name) + '</span><span class="wt-rp">' + (pc == null ? '–' : fmt(pc)) + '<small> %</small></span></span>' +
-        '<span class="wt-bar" role="img" aria-label="' + esc(r.name) + ' zu ' + (pc == null ? 'unbekannt' : fmt(pc) + ' Prozent') + ' gefüllt"><i style="width:' + w.toFixed(1) + '%"></i></span>' +
-        '<span class="wt-rs">' + esc(vol) + (vol ? '<br>' : '') + esc(meta) + '</span></button>' + (isOpen ? '<div class="wt-det">' + damHtml(r, pc) + '</div>' : '') + '</div>';
+        '<span class="wt-bar" role="img" aria-label="' + esc(r.name) + ' zu ' + (pc == null ? 'unbekannt' : fmt(pc) + ' Prozent') + ' gefüllt"><i' + (am ? ' class="' + am.c + '"' : '') + ' style="width:' + w.toFixed(1) + '%"></i></span>' +
+        '<span class="wt-rs">' + (am ? '<span class="wt-st amp ' + am.c + '">' + am.t + '</span>' + (vol ? ', ' : '<br>') : '') + esc(vol) + (vol ? '<br>' : '') + esc(meta) + '</span></button>' + (isOpen ? '<div class="wt-det">' + damHtml(r, pc) + '</div>' : '') + '</div>';
     }).join('');
-    return head + '<div class="wt-rl">' + rows + '</div><p class="wt-note">Füllstände nach Angaben der Betreiber, Entfernung bis 150 km vom Ort.</p></section>';
+    return head + '<div class="wt-rl">' + rows + '</div><p class="wt-note">Grün: ab 70 % gefüllt, Gelb: 40 bis 70 %, Rot: unter 40 %. Füllstände nach Angaben der Betreiber, Entfernung bis 150 km vom Ort.</p></section>';
   }
 
   // ---------- Klicks ----------
