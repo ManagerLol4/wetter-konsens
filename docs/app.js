@@ -281,14 +281,20 @@
 
   // Gemessene Werte (DWD-Station, private Stationen): nachladen und dann die Seite neu zeichnen
   const obsBusy = {};
+  const pwsOk = () => !!(S.settings.pwsId && S.settings.pwsKey);
+  // gewählte Station für die große Zahl oben
+  const topSel = () => { const t = S.settings.topSt; return t == null ? (pwsOk() ? 'pws' : '') : t === 'pws' && !pwsOk() ? '' : t; };
+  const topOf = loc => window.WKObs ? WKObs.top(S.obs[loc.id], topSel(), S.settings.topName) : null;
+  const needObs = loc => { const o = S.obs[loc.id]; return !o || Date.now() - o.at > 10 * 6e4; };
   function obsHtml(loc, cons) {
     if (!window.WKObs) return '';
     const o = S.obs[loc.id];
-    if ((!o || Date.now() - o.at > 10 * 6e4) && !obsBusy[loc.id]) {
+    if (needObs(loc) && !obsBusy[loc.id]) {
       obsBusy[loc.id] = true;
       WKObs.load(loc, { id: S.settings.pwsId, key: S.settings.pwsKey, name: S.settings.pwsName }).then(r => {
         S.obs[loc.id] = r;
         if (S.view === 'weather' && S.active === loc.id) keepScroll(renderWeather);
+        const sl = S.view === 'settings' && S.active === loc.id && $('#s_topSt'); if (sl) sl.innerHTML = topOptions();
       }).finally(() => { obsBusy[loc.id] = false; });
     }
     return o ? WKObs.html(o, cons) : '';
@@ -301,14 +307,14 @@
     if (!h) return '<div class="hero">' + top + '<p class="muted">Für diesen Ort liegen gerade keine aktuellen Werte vor.</p></div>';
     const line = rainLine(cons, data, false);
     const age = Math.round((Date.now() - data.fetched) / 60e3);
-    const own = window.WKObs && WKObs.own(S.obs[loc.id]); // eigene Station: gemessener Wert statt Modellmittel als große Zahl
-    return '<div class="hero">' + top + (own ? WKObs.ownPlace(own) : '') +
+    const own = topOf(loc); // gewählte Station: gemessener Wert statt Modellmittel als große Zahl
+    return '<div class="hero">' + top + (own ? WKObs.topLine(own) : '') +
       '<div class="hero-main"><div class="temp">' + (own ? WKObs.f1(own.t) : fmt(h.T.mean)) + '<sup>°</sup></div>' +
       '<div class="hero-side">' + WK.iconFor(h.k, h.night) + '<div class="cond">' + WK.LABEL[h.k] + '</div>' +
       (today ? '<div class="hl">Heute ' + fmt(today.Tn.mean) + '° bis ' + fmt(today.Tx.mean) + '°</div>' : '') + '</div></div>' +
       '<p class="hero-line">' + esc(line) + '</p>' +
       '<div class="hero-meta"><b>' + h.n + ' Quellen</b> sagen gerade ' + fmt(h.T.min) + '° bis ' + fmt(h.T.max) + '°, ' + (own ? 'im Schnitt ' + fmt(h.T.mean) + '°, ' : '') + (data.w ? 'nach Trefferquote gewichtet, ' : '') + (age < 1 ? 'eben aktualisiert' : 'Stand vor ' + age + ' Min.') + '</div>' +
-      (window.WKObs && S.obs[loc.id] ? WKObs.heroLine(S.obs[loc.id]) : '') +
+      (window.WKObs && S.obs[loc.id] ? WKObs.heroLine(S.obs[loc.id], own ? topSel() : '') : '') +
       plumeHtml(cons) + '</div>';
   }
 
@@ -340,8 +346,10 @@
     const LONG = { Mo: 'Montag', Di: 'Dienstag', Mi: 'Mittwoch', Do: 'Donnerstag', Fr: 'Freitag', Sa: 'Samstag', So: 'Sonntag' };
     const dayLong = (k, ref) => { const n = cap(WK.dayName(k, ref)); return LONG[n.replace('.', '')] || n; };
     const rainTxt = pp => pp >= 60 ? 'Regen' : pp >= 30 ? 'Vielleicht Regen' : 'Trocken';
-    let s = '<div class="bg">' + top;
-    s += '<div class="bg-now">' + WK.iconFor(h.k, h.night) + '<div><div class="bg-temp">' + fmt(h.T.mean) + '°</div><div class="bg-cond">' + WK.LABEL[h.k] + '</div></div></div>';
+    if (topSel()) obsHtml(loc, cons); // lädt die Messwerte, die Rückgabe wird hier nicht gebraucht
+    const own = topOf(loc);
+    let s = '<div class="bg">' + top + (own ? WKObs.topLine(own) : '');
+    s += '<div class="bg-now">' + WK.iconFor(h.k, h.night) + '<div><div class="bg-temp">' + fmt(own ? own.t : h.T.mean) + '°</div><div class="bg-cond">' + WK.LABEL[h.k] + '</div></div></div>';
     s += '<p class="bg-say">' + (today ? 'Heute ' + fmt(today.Tn.mean) + ' bis ' + fmt(today.Tx.mean) + ' Grad. ' : '') + esc(rainLine(cons, data, true)) + '</p>';
     // Warnungen ausgeschrieben statt als Chips
     const w = evs.filter(e => e.level !== 'info');
@@ -682,7 +690,7 @@
       return a.length ? 'An: ' + a.join(', ') : 'nichts ausgewählt';
     }
     if (id === 'set_limits') return 'Frost ' + String(st.frost).replace('-', '−') + ' °C, Hitze ' + st.heat + ' °C, Sturm ' + st.gust + ' km/h, Regen ' + st.rainDay + ' mm';
-    if (id === 'set_pws') return st.pwsId && st.pwsKey ? 'Station ' + st.pwsId : st.pwsId ? 'Schlüssel fehlt noch' : 'keine eingerichtet';
+    if (id === 'set_pws') { const t = topSel(); return t === 'pws' ? 'Station ' + st.pwsId : t === 'dwd' ? 'nächste DWD-Station' : t ? 'private Station' + (st.topName ? ' in ' + st.topName : '') : 'keine, oben steht der Durchschnitt der Modelle'; }
     if (id === 'set_map') return st.mapEuOnly ? 'Prognose nur aus ICON-EU' : 'Prognose aus 6 Modellen';
     if (id === 'set_src') { const off = new Set(st.disabled || []); return WK.SOURCES.filter(s => !off.has(s.id)).length + ' von ' + WK.SOURCES.length + ' eingeschaltet'; }
     return '';
@@ -712,11 +720,29 @@
     p += sw('snow', st.snow, 'Schnee') + '</div>';
     // Rentnermodus: es gibt nur diesen einen Abschnitt, daher offen lassen
     h += md === 'big' ? '<h2 class="grp">Benachrichtigungen</h2>' + p : setFold('set_push', 'Benachrichtigungen', p);
+    h += stationHtml(st);
     if (has('tune')) h += tuneHtml(st, sw, nu);
     if (md !== 'big') h += setFold('set_diag', 'Verbindung prüfen', '<p class="grp-note">Prüft jeden Server einzeln, falls etwas nicht lädt.</p><button class="btn sec" id="btnDiag">Jetzt prüfen</button><div id="diagOut"></div>');
     h += '</div><p class="muted" id="bgInfo" style="margin:14px 4px"></p></div>';
     $('#view-settings').innerHTML = h;
     bgStatus();
+  }
+  // Station für die große Zahl oben, in allen drei Ansichten; die Auswahl gilt für den Ort, der gerade geöffnet ist
+  function topOptions() {
+    const loc = S.locs.find(l => l.id === S.active), sel = topSel(), o = loc && S.obs[loc.id];
+    const L = [['', 'Keine, Durchschnitt der Modelle']].concat(pwsOk() ? [['pws', 'Eigene Station ' + (S.settings.pwsName || S.settings.pwsId)]] : [], window.WKObs ? WKObs.choices(o) : []);
+    if (!L.some(x => x[0] === sel)) L.push([sel, sel === 'dwd' ? 'Nächste DWD-Station' : 'Private Station' + (S.settings.topName ? ' in ' + S.settings.topName : '')]);
+    return L.map(x => '<option value="' + esc(x[0]) + '"' + (x[0] === sel ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('');
+  }
+  function stationHtml(st) {
+    const loc = S.locs.find(l => l.id === S.active);
+    if (loc) obsHtml(loc, null); // Stationen in der Nähe laden
+    return setFold('set_pws', 'Wetterstation in der Nähe', '<p class="grp-note">Oben auf der Wetterseite steht dann die Temperatur, die diese Station gerade misst' + (loc ? '. Zur Auswahl stehen Stationen rund um ' + esc(locName(loc)) : '') + '.</p>' +
+      '<div class="set"><div class="row col"><label for="s_topSt">Station</label><select id="s_topSt" data-set="topSt">' + topOptions() + '</select></div></div>' +
+      '<details class="pws-more"' + (st.pwsId && !st.pwsKey ? ' open' : '') + '><summary>Station von Weather Underground eintragen</summary><p class="grp-note">Dafür brauchst du die Kennung der Station und einen eigenen Schlüssel (API key) von wunderground.com. Beides bleibt auf diesem Gerät.</p><div class="set">' +
+      '<div class="row"><label for="s_pwsId">Kennung der Station<span class="sub">steht auf der Seite der Station, z. B. IBERLIN123</span></label><input class="txt" type="text" id="s_pwsId" data-set="pwsId" value="' + esc(st.pwsId) + '" autocapitalize="characters" autocomplete="off" spellcheck="false"></div>' +
+      '<div class="row"><label for="s_pwsName">Name des Standorts<span class="sub">steht oben beim Messwert; leer = Name aus Weather Underground</span></label><input class="txt" type="text" id="s_pwsName" data-set="pwsName" value="' + esc(st.pwsName) + '" maxlength="30" autocomplete="off"></div>' +
+      '<div class="row"><label for="s_pwsKey">Schlüssel</label><input class="txt" type="password" id="s_pwsKey" data-set="pwsKey" value="' + esc(st.pwsKey) + '" autocomplete="off"></div>' + '</details>');
   }
   // Feineinstellungen (Zusatzfunktion „tune“): Schwellen, Karte, Wetterquellen, Kachelmannwetter
   function tuneHtml(st, sw, nu) {
@@ -724,10 +750,6 @@
     h += setFold('set_map', 'Karte', '<div class="set">' + sw('mapEuOnly', st.mapEuOnly, 'Prognose nur aus ICON-EU', 'Regenradar ab ca. +2 Std.: einheitliche, kräftige Flächen. Aus = Abstufung und Blässe nach Einigkeit der 6 Modelle') + '</div>');
     h += setFold('set_src', 'Wetterquellen', '<p class="grp-note">Gilt für die Wetter-Ansicht deiner Orte. Die Karte nutzt immer dieselben 6 Modelle.' + (has('models') ? ' Mit dem Stern merkst du dir Lieblingsmodelle, die Wetterseite vergleicht sie dann mit dem Durchschnitt.' : '') + '</p><div class="set" style="margin-top:8px">' +
       WK.SOURCES.map(s => sw('src_' + s.id, !(st.disabled || []).includes(s.id), esc(s.name), esc(s.org)).replace('<label class="switch">', favBtn(s.id) + '<label class="switch">')).join('') + '</div>');
-    h += setFold('set_pws', 'Wetterstation in der Nähe', '<p class="grp-note">Zeigt unter „Gemessen“ die Werte einer Station von Weather Underground. Dafür brauchst du die Kennung der Station und einen Schlüssel (API key) von wunderground.com. Beides bleibt auf diesem Gerät.</p><div class="set">' +
-      '<div class="row"><label for="s_pwsId">Kennung der Station<span class="sub">steht auf der Seite der Station, z. B. IBERLIN123</span></label><input class="txt" type="text" id="s_pwsId" data-set="pwsId" value="' + esc(st.pwsId) + '" autocapitalize="characters" autocomplete="off" spellcheck="false"></div>' +
-      '<div class="row"><label for="s_pwsName">Name des Standorts<span class="sub">steht oben beim Messwert; leer = Name aus Weather Underground</span></label><input class="txt" type="text" id="s_pwsName" data-set="pwsName" value="' + esc(st.pwsName) + '" maxlength="30" autocomplete="off"></div>' +
-      '<div class="row"><label for="s_pwsKey">Schlüssel</label><input class="txt" type="password" id="s_pwsKey" data-set="pwsKey" value="' + esc(st.pwsKey) + '" autocomplete="off"></div></div>');
     // Kachelmannwetter: nur Links (öffnen die Seiten im Browser), keine Daten in der App
     const link = (url, label, sub) => '<a class="row" href="' + url + '" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><label style="cursor:pointer">' + label + '<span class="sub">' + sub + '</span></label><span class="muted" aria-hidden="true">↗</span></a>';
     h += setFold('set_km', 'Kachelmannwetter', '<div class="set">' + link('https://kachelmannwetter.com/de', 'Kachelmannwetter', 'Startseite') +
@@ -866,7 +888,13 @@
       } else if (k.startsWith('feat_')) S.settings.feat = { ...(S.settings.feat || {}), [k.slice(5)]: e.target.checked };
       else if (e.target.type === 'checkbox') S.settings[k] = e.target.checked;
       else if (e.target.type === 'number') S.settings[k] = parseFloat(e.target.value);
-      else if (k === 'pwsId' || k === 'pwsKey' || k === 'pwsName') { S.settings[k] = e.target.value.trim(); if (k === 'pwsId') S.settings[k] = S.settings[k].toUpperCase(); S.obs = {}; }
+      else if (k === 'pwsId' || k === 'pwsKey' || k === 'pwsName') { S.settings[k] = e.target.value.trim(); if (k === 'pwsId') S.settings[k] = S.settings[k].toUpperCase(); S.obs = {}; if (k !== 'pwsName' && pwsOk()) S.settings.topSt = 'pws'; const sl = $('#s_topSt'); if (sl) sl.innerHTML = topOptions(); const l = S.locs.find(x => x.id === S.active); if (l) obsHtml(l, null); }
+      else if (k === 'topSt') {
+        // private Stationen haben keinen Namen: Ort aus den Koordinaten holen
+        const v = e.target.value, c = v.startsWith('sc:') ? v.slice(3).split(',').map(Number) : null;
+        S.settings.topSt = v; S.settings.topName = '';
+        if (c) { const n = await reverse(c[0], c[1]).catch(() => ''); if (S.settings.topSt === v) S.settings.topName = n && !/^-?\d/.test(n) ? n.replace(/^(Stadt|Gemeinde|Hansestadt) /, '') : ''; }
+      }
       else S.settings[k] = e.target.value;
       await WK.save('settings', S.settings);
       document.querySelectorAll('#view-settings .fold[data-fold]').forEach(f => { const t = setHint(f.dataset.fold), s = f.querySelector('summary span'); if (t && s) s.textContent = t; });

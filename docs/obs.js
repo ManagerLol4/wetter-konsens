@@ -59,26 +59,43 @@
     const d = await sensors();
     if (!d || !Array.isArray(d.s)) return null;
     const all = d.s.map(r => ({ lat: r[0], lon: r[1], t: r[2], h: r[3], p: r[4], age: r[5] })).map(s => ({ ...s, d: km(loc, s) }));
+    const dir = s => ['nördlich', 'nordöstlich', 'östlich', 'südöstlich', 'südlich', 'südwestlich', 'westlich', 'nordwestlich'][Math.round(Math.atan2((s.lon - loc.lon) * Math.cos(loc.lat * D2R), s.lat - loc.lat) / D2R / 45 + 8) % 8];
+    const list = all.filter(s => s.d <= 25).sort((a, b) => a.d - b.d).map(s => ({ id: 'sc:' + s.lat + ',' + s.lon, d: s.d, dir: dir(s), t: s.t, ts: Date.parse(d.updated) - (s.age || 0) * 6e4 }));
     let r = 10, near = all.filter(s => s.d <= r);
     if (near.length < 5) { r = 20; near = all.filter(s => s.d <= r); }
-    if (!near.length) return { n: 0, r, updated: d.updated };
+    if (!near.length) return { n: 0, r, list, updated: d.updated };
     const T = near.map(s => s.t), H = near.map(s => s.h).filter(x => x != null);
-    return { n: near.length, r, t: median(T), tmin: Math.min(...T), tmax: Math.max(...T), h: median(H), updated: d.updated };
+    return { n: near.length, r, t: median(T), tmin: Math.min(...T), tmax: Math.max(...T), h: median(H), list, updated: d.updated };
   }
 
   const age = ts => { const m = Math.round((Date.now() - ts) / 6e4); return m < 2 ? 'gerade eben' : m < 60 ? 'vor ' + m + ' Min.' : 'vor ' + Math.round(m / 60) + ' Std.'; };
 
   // Kurzzeile unter dem Kopf der Wetterseite
-  // Wert der eigenen Station für die große Zahl oben, höchstens 1 Stunde alt; sonst null
-  const own = o => o && o.own && !o.own.err && Date.now() - o.own.ts < 36e5 ? o.own : null;
-  const ownPlace = s => '<div class="ob-top">Gemessen in <b>' + esc(s.name) + '</b>, ' + age(s.ts) + '</div>';
-  function heroLine(o) {
+  // Gewählte Station für die große Zahl oben: sel = '' (keine) | 'dwd' | 'pws' | 'sc:Breite,Länge' (Sensor.Community).
+  // Höchstens 90 Minuten alt, sonst null; dann gilt der Durchschnitt der Modelle
+  function top(o, sel, name) {
+    if (!o || !sel) return null;
+    let r = null;
+    if (sel === 'pws' && o.own && !o.own.err) r = { t: o.own.t, ts: o.own.ts, at: 'Gemessen in <b>' + esc(o.own.name) + '</b>' };
+    else if (sel === 'dwd' && o.dwd) r = { t: o.dwd.w.temperature, ts: o.dwd.ts, at: 'Gemessen an der DWD-Station <b>' + esc(o.dwd.name) + '</b>' };
+    else if (sel.startsWith('sc:') && o.priv) {
+      const s = (o.priv.list || []).find(x => x.id === sel);
+      if (s) r = { t: s.t, ts: s.ts, at: (name ? 'Gemessen in <b>' + esc(name) + '</b> (private Station, ' : 'Gemessen von einer <b>privaten Station</b> (') + where(s) + ', Sensor.Community)' };
+    }
+    return r && Date.now() - r.ts < 90 * 6e4 ? r : null;
+  }
+  const where = s => (s.d < 1 ? 'unter 1' : f1(s.d, s.d < 10 ? 1 : 0)) + ' km ' + s.dir;
+  const topLine = r => '<div class="ob-top">' + r.at + ', ' + age(r.ts) + '</div>';
+  // Auswahl für die Einstellungen: [Wert, Text]
+  const choices = o => (o && o.dwd ? [['dwd', 'DWD ' + o.dwd.name + (o.dwd.dist != null ? ', ' + Math.round(o.dwd.dist) + ' km' : '') + ' (' + f1(o.dwd.w.temperature) + '°)']] : [])
+    .concat(((o && o.priv && o.priv.list) || []).slice(0, 10).map(s => [s.id, 'Privat, ' + where(s) + ' (' + f1(s.t) + '°)']));
+  function heroLine(o, sel) {
     if (!o) return '';
     const p = [];
-    if (o.own && !o.own.err && !own(o)) p.push('<b>' + f1(o.own.t) + '°</b> an der Station ' + esc(o.own.name));
-    if (o.dwd) p.push('<b>' + f1(o.dwd.w.temperature) + '°</b> an der DWD-Station ' + esc(o.dwd.name) + (o.dwd.dist != null ? ' (' + Math.round(o.dwd.dist) + ' km)' : ''));
+    if (o.own && !o.own.err && sel !== 'pws') p.push('<b>' + f1(o.own.t) + '°</b> an der Station ' + esc(o.own.name));
+    if (o.dwd && sel !== 'dwd') p.push('<b>' + f1(o.dwd.w.temperature) + '°</b> an der DWD-Station ' + esc(o.dwd.name) + (o.dwd.dist != null ? ' (' + Math.round(o.dwd.dist) + ' km)' : ''));
     if (o.priv && o.priv.n >= 3) p.push('<b>' + f1(o.priv.t) + '°</b> bei ' + o.priv.n + ' privaten Stationen im Umkreis von ' + o.priv.r + ' km');
-    return p.length ? '<div class="hero-meta ob-line">' + (own(o) ? 'Außerdem gemessen: ' : 'Gemessen: ') + p.join(', ') + '</div>' : '';
+    return p.length ? '<div class="hero-meta ob-line">' + (sel ? 'Außerdem gemessen: ' : 'Gemessen: ') + p.join(', ') + '</div>' : '';
   }
 
   // Abschnitt „Gemessen“ mit Vergleich zur Vorhersage
@@ -120,5 +137,5 @@
       '<p class="ob-src">Quellen: Deutscher Wetterdienst über Bright Sky; private Stationen von <a href="https://sensor.community" target="_blank" rel="noopener">Sensor.Community</a> (ODbL), offensichtliche Ausreißer herausgefiltert' + (s && !s.err ? '; Station ' + esc(s.name) + ' über Weather Underground' : '') + '.</p></section>';
   }
 
-  window.WKObs = { load, own, ownPlace, f1, heroLine, html, sensors };
+  window.WKObs = { load, top, topLine, choices, f1, heroLine, html, sensors };
 })();

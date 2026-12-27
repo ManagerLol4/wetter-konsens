@@ -11,6 +11,13 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v43 – 27.12.2026 – ManagerLol4 (mit Claude)
+- **Station für alle auswählbar**: Einstellungen → „Wetterstation in der Nähe“. Zur Wahl stehen die nächste DWD-Station und private Stationen
+  von Sensor.Community im Umkreis. Dafür braucht man keinen Schlüssel.
+- Der **Messwert oben** geht jetzt in allen Ansichten, auch normal und im Rentnermodus.
+- Eine Station von Weather Underground trägt weiterhin jeder selbst mit eigenem Schlüssel ein (die Nutzungsbedingungen erlauben keine Weitergabe der Werte).
+- Technik: `WKObs.top/choices` in `docs/obs.js`, `stationHtml` und `topSel` in `docs/app.js`, Einstellungen `topSt`, `topName`.
+
 ## v42 – 27.12.2026 – ManagerLol4 (mit Claude)
 - **Messwert ganz oben**: Mit eigener Wetterstation zeigt die große Zahl auf der Startseite die gemessene Temperatur, darüber Standort und Alter
   („Gemessen in …, vor 5 Min.“). Der Durchschnitt der Modelle steht klein darunter. Ist der Messwert älter als 1 Stunde, gilt wieder der Durchschnitt.
