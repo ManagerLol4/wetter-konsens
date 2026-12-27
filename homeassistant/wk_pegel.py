@@ -7,12 +7,13 @@ Ziel: Zweig „pegel-daten“ im App-Repo, immer genau ein Commit (keine wachsen
   pegel.json            aktuelle Werte, Kennwerte, Trend, Gewässerart (bach/fluss), Stand je Land
   vorhersage.json       Wasserstandsvorhersage: Rheinland-Pfalz (alle 3 Std. neu) und eigene Schätzung für zwei Bäche (wk_schaetzung.py)
   verlauf-<land>.json   stündlicher Verlauf der letzten 7 Tage (NRW und Rheinland-Pfalz sofort, sonst ab dem ersten Lauf)
-  verlauf-talsperren.json  Füllstand der Talsperren je Tag (Promille des Vollstaus), wächst ab 27.12.2026, höchstens 3 Jahre
+  verlauf-talsperren.json  Füllstand der Talsperren je Tag (Promille des Vollstaus), wächst ab 27.12.2026, wird nie gekürzt
+Nur auf diesem Gerät: talsperren/talsperren-<Jahr>.csv, Langzeitaufzeichnung mit einer Zeile je Talsperre und Tag (Inhalt und Prozent). Es wird nur angehängt.
 Jedes Land ist eine eigene Quelle: Fällt eine aus, laufen die anderen weiter.
 Zugang: Zeile  wetter_konsens_github: "<Token>"  in /config/secrets.yaml (fein abgestuftes Token, nur dieses Repo, Contents: Read and write).
 Test am PC ohne Hochladen:  py homeassistant/wk_pegel.py --lokal   (schreibt nach docs/data/)
 """
-import base64, html, json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, csv, glob, html, json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -407,6 +408,50 @@ def estimates(fc, stations, hist, end):
     return fc
 
 
+def dam_log(rows):
+    """Langzeitdatei: je Talsperre und Tag eine Zeile (erster Wert des Tages), nur anhängen, nie ändern oder löschen"""
+    os.makedirs(os.path.join(OUT, "talsperren"), exist_ok=True)
+    years = {}
+    for r in rows:
+        if r.get("percent") is not None and r.get("date") and START - epoch(r["date"]) < 10 * 86400:
+            day = datetime.fromtimestamp(epoch(r["date"]) + H, timezone.utc).strftime("%Y-%m-%d")
+            years.setdefault(day[:4], []).append([day, r["id"], r["name"], r.get("volume_hm3"), r.get("capacity_hm3"), r["percent"]])
+    for y, new in years.items():
+        path = os.path.join(OUT, "talsperren", "talsperren-%s.csv" % y)
+        lines, start = [], not os.path.exists(path)
+        if not start:
+            with open(path, encoding="utf-8-sig", newline="") as f:
+                lines = f.read().split("\n")
+        have = {tuple(x.split(";")[:2]) for x in lines}
+        new = [n for n in new if (n[0], n[1]) not in have]
+        if not new:
+            continue
+        with open(path, "a", encoding="utf-8-sig" if start else "utf-8", newline="") as f:
+            if start:
+                f.write("datum;id;name;inhalt_mio_m3;vollstau_mio_m3;prozent\n")
+            elif lines[-1]:
+                f.write("\n")  # letzte Zeile wurde nach einem Stromausfall nicht beendet
+            w = csv.writer(f, delimiter=";", lineterminator="\n")
+            w.writerows([[str(c).replace(".", ",") if isinstance(c, float) else c for c in n] for n in new])
+
+
+def dams_from_log():
+    """Tagesreihen aus den Langzeitdateien wiederherstellen; None, wenn es noch keine gibt"""
+    s = {}
+    for path in sorted(glob.glob(os.path.join(OUT, "talsperren", "talsperren-*.csv"))):
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            for r in csv.reader(f, delimiter=";"):
+                try:
+                    day, v = int(datetime.strptime(r[0] + "+0000", "%Y-%m-%d%z").timestamp() // 86400), rnd(float(r[5].replace(",", ".")) * 10)
+                except (ValueError, IndexError):
+                    continue  # Kopfzeile oder angefangene Zeile
+                a = s.setdefault(r[1], [day])
+                if day >= a[0]:
+                    a += [None] * (day - a[0] + 2 - len(a))
+                    a[day - a[0] + 1] = v
+    return {"t": 0, "s": s} if s else None
+
+
 def dams():
     """Füllstände aus data/talsperren.json der App (scripts/talsperren.mjs) als Tagesreihe fortschreiben: {"t": Abruf, "s": {id: [erster Tag seit 1970, Promille, …]}}"""
     name, old = "verlauf-talsperren.json", None
@@ -415,9 +460,9 @@ def dams():
             old = json.load(f)
         old["s"]
     except (OSError, ValueError, KeyError, TypeError):
-        # Datei fehlt oder ist beschädigt: Kopie aus dem Zweig nehmen, damit der Verlauf nicht verloren geht
+        # Datei fehlt oder ist beschädigt: aus der Langzeitdatei, sonst aus dem Zweig holen, damit der Verlauf nicht verloren geht
         try:
-            old = get("https://raw.githubusercontent.com/%s/%s/%s" % (REPO, BRANCH, name), 8)
+            old = dams_from_log() or get("https://raw.githubusercontent.com/%s/%s/%s" % (REPO, BRANCH, name), 8)
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 raise
@@ -444,9 +489,11 @@ def dams():
             continue
         a += [None] * (i + 1 - len(a))
         a[i] = v
-        if len(a) > 1097:
-            weg = len(a) - 1097
-            old["s"][r["id"]] = [a[0] + weg] + a[1 + weg:]
+    try:
+        dam_log(rows)
+    except OSError as e:
+        print("Talsperren-Langzeitdatei: %s" % e, file=sys.stderr)
+        return old
     old["t"] = int(START)
     return old
 
@@ -491,8 +538,10 @@ def main():
     data, errors = collect()
     files = {n: json.dumps(o, ensure_ascii=False, separators=(",", ":")) for n, o in data.items()}
     for n, t in files.items():
-        with open(os.path.join(OUT, n), "w", encoding="utf-8") as f:
+        path = os.path.join(OUT, n)
+        with open(path + ".neu", "w", encoding="utf-8") as f:
             f.write(t)
+        os.replace(path + ".neu", path)  # erst fertig schreiben, dann tauschen: ein Stromausfall lässt keine halbe Datei zurück
     if not LOCAL:
         upload(files)
     s = data["pegel.json"]["s"]

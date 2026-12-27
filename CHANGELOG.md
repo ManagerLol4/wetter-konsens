@@ -11,6 +11,11 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## 27.12.2026 – ManagerLol4 (mit Claude), nur Home Assistant
+- **Talsperren werden dauerhaft aufgezeichnet**: keine Grenze von 3 Jahren mehr, nichts wird gelöscht. Zusätzlich schreibt Home Assistant Langzeitdateien
+  für eigene Auswertungen: `wetter_konsens/talsperren/talsperren-<Jahr>.csv` (Datum, Talsperre, Inhalt, Vollstau, Prozent; öffnet sich in Excel).
+- Technik: `dam_log()` und `dams_from_log()` in `homeassistant/wk_pegel.py`.
+
 ## v48 – 27.12.2026 – ManagerLol4 (mit Claude)
 - **Verlauf der Talsperren**: Talsperre antippen, dann erscheint der Füllstand als Kurve (3 Monate, 1 Jahr oder alles), mit dem Vorjahr gestrichelt
   und Vergleich zu vor einer Woche, 30 Tagen und einem Jahr. Wupperverband ab März 2023, alle anderen Talsperren ab 27.12.2026 (vorher gibt es dort keine offenen Werte).
