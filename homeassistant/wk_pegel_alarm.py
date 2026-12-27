@@ -78,6 +78,18 @@ def check(pid, c, s, hist, end, st):
     return out
 
 
+def ausblick(pid, fc):
+    """Satz zur eigenen Schätzung (vorhersage.json), nur wenn der Pegel dort merklich steigt"""
+    e = (fc.get("s") or {}).get(pid)
+    if not e or not e.get("est") or NOW - e["at"] / 1000 > 7200:
+        return ""
+    P = [(t / 1000, v, hi) for (t, v), hi in zip(e["p"], e["hi"]) if t / 1000 > NOW]
+    if not P:
+        return ""
+    t, v, hi = max(P, key=lambda p: p[1])
+    return " Schätzung: bis etwa %d cm gegen %s Uhr, möglich bis %d cm." % (v, uhrzeit(t), max(p[2] for p in P))
+
+
 MODELLE = ["icon_d2", "meteofrance_seamless", "ecmwf_ifs025", "ukmo_seamless"]
 
 
@@ -116,7 +128,15 @@ def vorhersage(punkte):
     return out
 
 
-def regen(c, rad, vor, pegel, st):
+def kurz(pid, v, fc):
+    e = (fc.get("s") or {}).get(pid)
+    if not e or not e.get("est") or NOW - e["at"] / 1000 > 7200:
+        return ""
+    top = max(p[1] for p in e["p"])
+    return " (in 6 Stunden bis etwa %d, möglich %d)" % (top, max(e["hi"])) if top >= v + 3 else ""
+
+
+def regen(c, rad, vor, pegel, st, fc={}):
     """Viel Regen im Einzugsgebiet, bevor der Bach steigt. st merkt sich die letzte Meldung."""
     ende = max(rad) if rad else NOW
     # Radar bis +2 Stunden, danach die Vorhersage; die angebrochene Stunde anteilig
@@ -148,7 +168,7 @@ def regen(c, rad, vor, pegel, st):
         was = "Starker Regen: rund %s mm in einer Stunde bis %s Uhr (Radar)." % (kommt(s1), uhrzeit(e1))
     else:
         was = "Rund %s mm in 6 Stunden bis %s Uhr, davon %s mm schon gefallen." % (kommt(s6), uhrzeit(e6), kommt(min(gefallen, s6)))
-    steht = ", ".join("%s %d cm" % (pegel[p]["w"] + " " + pegel[p]["n"], pegel[p]["v"]) for p in c.get("pegel", []) if p in pegel and pegel[p].get("v") is not None)
+    steht = ", ".join("%s %d cm%s" % (pegel[p]["w"] + " " + pegel[p]["n"], pegel[p]["v"], kurz(p, pegel[p]["v"], fc)) for p in c.get("pegel", []) if p in pegel and pegel[p].get("v") is not None)
     return [{"titel": "🌧️ %s: %s könnten steigen" % ("Sehr viel Regen" if stufe == 2 else "Viel Regen", c["name"]),
              "text": was + (" Pegel jetzt: %s." % steht if steht else ""), "wichtig": stufe == 2, "tag": "pegel-regen", "link": APP}]
 
@@ -159,15 +179,20 @@ def main():
     if not conf and not rc:
         return []
     stand, out, logs = load("alarm-stand.json", {}), [], {}
+    fc = load("vorhersage.json", {})
     pegel = {s["id"]: s for s in load("pegel.json", {"s": []})["s"]}
     for pid, c in conf.items():
         land = pid.split("-")[0]
         if land not in logs:
             logs[land] = load("verlauf-%s.json" % land, {"end": 0, "s": {}})
-        out += check(pid, c, pegel.get(pid), logs[land]["s"].get(pid) or [], logs[land]["end"], stand.setdefault(pid, {}))
+        neu = check(pid, c, pegel.get(pid), logs[land]["s"].get(pid) or [], logs[land]["end"], stand.setdefault(pid, {}))
+        for m in neu:
+            if m["wichtig"]:
+                m["text"] += ausblick(pid, fc)
+        out += neu
     if rc:
         try:
-            out += regen(rc, radar(rc["punkte"]), vorhersage(rc["punkte"]), pegel, stand.setdefault("regen", {}))
+            out += regen(rc, radar(rc["punkte"]), vorhersage(rc["punkte"]), pegel, stand.setdefault("regen", {}), fc)
         except Exception as e:  # die Vorwarnung darf den Pegel-Alarm nie aufhalten
             print("Regen-Vorwarnung: %s" % e, file=sys.stderr)
     tmp = os.path.join(HERE, "alarm-stand.json.neu")

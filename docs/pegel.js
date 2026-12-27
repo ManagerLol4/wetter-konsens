@@ -111,8 +111,9 @@
     return a.map((v, i) => [(j.end - a.length + 1 + i) * 36e5, v]).filter(p => p[1] != null);
   }
 
-  // Vorhersage eines Landespegels (Rheinland-Pfalz): { at: Stand, p: [[Zeit, cm], …] } oder null
-  const forecast = async id => id.startsWith('rp-') ? ((await json('vorhersage.json')).s || {})[id] || null : null;
+  // Vorhersage eines Landespegels: { at: Stand, p: [[Zeit, cm], …] } oder null. Rheinland-Pfalz vom Land; einzelne Bäche in NRW als
+  // eigene Schätzung für 6 Stunden (homeassistant/wk_schaetzung.py, est: 1, hi = möglich bis)
+  const forecast = async id => /^(rp|nw|wv)-/.test(id) ? ((await json('vorhersage.json')).s || {})[id] || null : null;
 
   window.WKPegel = { KINDS, ONE, has: k => on.has(k), kinds: () => [...on], toggle, levels, land, warm, history, forecast, PORTAL, favs: () => favs, isFav: id => favs.includes(id), toggleFav };
 })();

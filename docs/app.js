@@ -302,7 +302,7 @@
     const hist = WKStation.history(l, use, pws, again);
     const w = st.weighted ? (S.data[l.id] || {}).w : null;
     const corr = can && st.corr !== false && !(st.weighted && !w) ? WKStation.correction(l, use, pws, w, hist, again) : null;
-    return { hist, corr, can, open };
+    return { hist, corr, can, open, rev: open ? name => WKStation.reviewHtml(l, use, pws, name, again) : null };
   }
   function applyCorr(loc) {
     const d = S.data[loc.id], s = station(loc); if (!d) return;
@@ -325,7 +325,8 @@
       }).finally(() => { obsBusy[loc.id] = false; });
     }
     const s = station(loc);
-    const extra = s && s.open && cons ? WKStation.chart(s.hist, cons.offset) + (s.can ? WKStation.corrHtml(s.corr, S.settings.corr !== false, topSel() === 'pws' ? S.settings.pwsName || (o && o.own && o.own.name) || 'deiner Station' : 'der DWD-Station') : '') : '';
+    const stName = s && s.can && topSel() === 'pws' ? S.settings.pwsName || (o && o.own && o.own.name) || 'deiner Station' : 'der DWD-Station';
+    const extra = s && s.open && cons ? WKStation.chart(s.hist, cons.offset) + (s.can ? WKStation.corrHtml(s.corr, S.settings.corr !== false, stName) : '') + s.rev(stName) : '';
     return o ? WKObs.html(o, cons, extra) : '';
   }
   function keepScroll(fn) { const y = window.scrollY; fn(); window.scrollTo(0, y); }
@@ -866,6 +867,8 @@
     $('#view-weather').onclick = e => {
       const hb = e.target.closest('[data-hide]');
       if (hb) { setHidden(hb.dataset.hide, hb.dataset.lv); keepScroll(renderWeather); return; }
+      const rv = e.target.closest('[data-rev]');
+      if (rv) { const a = rv.dataset.rev; WKStation.revClick(a); keepScroll(renderWeather); const n = document.querySelector('[data-rev="' + a + '"]'); if (n) n.focus({ preventScroll: true }); return; }
       if (e.target.closest('#btnRefresh')) { const l = S.locs.find(x => x.id === S.active); if (l) refresh(l).then(notifyCheck); return; }
       if (e.target.closest('[data-go]')) { go(e.target.closest('[data-go]').dataset.go); return; }
       // Rentnermodus: Tag auf-/zuklappen

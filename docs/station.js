@@ -1,5 +1,6 @@
 /* Wetter-Konsens – Station am Ort: Verlauf der letzten 24 Stunden und Anpassung der Vorhersage an diese Station.
    Messwerte: Weather Underground (eigener Schlüssel, 7 Tage stündlich, auf dem Gerät bis 30 Tage gesammelt) oder nächste DWD-Station (Bright Sky).
+   Rückblick: ein Monat dieser Station in Tageswerten, verglichen mit dem Mittel 1991–2020 des DWD (data/normal.json).
    Anpassung: mittlerer Fehler der Vorhersage vom Vortag je Tageszeit (Open-Meteo, Archiv „Previous Runs“). */
 (function () {
   'use strict';
@@ -11,7 +12,7 @@
   const f1 = v => v.toFixed(1).replace('.', ',').replace('-', '−');
   async function getJson(url, ms) {
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms || 20000);
-    try { const r = await fetch(url, { signal: ctl.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); } finally { clearTimeout(t); }
+    try { const r = await fetch(url, { signal: ctl.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.status === 204 ? {} : await r.json(); } finally { clearTimeout(t); }
   }
 
   // Stundenwerte als { Stunde seit 1970 → [Mitteltemperatur dieser Stunde, Regen in mm] }
@@ -145,5 +146,97 @@
     }
     return '<div class="st-c">' + sw + '<p class="sk-note">' + t + '</p></div>';
   }
-  window.WKStation = { history, correction, chart, corrHtml, hourly, fit };
+
+  // ---------- Monatsrückblick ----------
+  const rev = { open: false, back: 0 }, MON = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  const two = n => String(n).padStart(2, '0');
+  function month(back) { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - back); return { y: d.getFullYear(), m: d.getMonth(), n: new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() }; }
+  // Tage: [Tag, tiefster, höchster, Mittel, Regen mm, Böe km/h], fehlende Werte null
+  async function daysPws(pws, M) {
+    const ym = '' + M.y + two(M.m + 1);
+    const j = await getJson('https://api.weather.com/v2/pws/history/daily?format=json&units=m&numericPrecision=decimal&stationId=' + encodeURIComponent(pws.id) + '&startDate=' + ym + '01&endDate=' + ym + two(rev.back ? M.n : new Date().getDate()) + '&apiKey=' + encodeURIComponent(pws.key));
+    const v = x => x == null ? null : x;
+    return (j.observations || []).filter(o => String(o.obsTimeLocal).startsWith(M.y + '-' + two(M.m + 1))).map(o => { const m = o.metric || {}; return [+o.obsTimeLocal.slice(8, 10), v(m.tempLow), v(m.tempHigh), v(m.tempAvg), v(m.precipTotal), v(m.windgustHigh)]; }).filter(d => d[1] != null && d[2] != null);
+  }
+  async function daysDwd(loc, M) {
+    const next = new Date(Date.UTC(M.y, M.m + 1, 2)).toISOString().slice(0, 10), pre = M.y + '-' + two(M.m + 1);
+    const j = await getJson('https://api.brightsky.dev/weather?lat=' + loc.lat + '&lon=' + loc.lon + '&date=' + pre + '-01&last_date=' + next + '&tz=Europe/Berlin');
+    const real = new Set((j.sources || []).filter(s => s.observation_type !== 'forecast').map(s => s.id)), D = {};
+    const day = ts => ts.startsWith(pre) ? D[+ts.slice(8, 10)] || (D[+ts.slice(8, 10)] = { t: [], r: null, g: null }) : null;
+    let last = '';
+    for (const w of j.weather || []) {
+      if (!real.has(w.source_id) || Date.parse(w.timestamp) > Date.now()) { last = w.timestamp; continue; }
+      const d = day(w.timestamp), p = last ? day(last) : null; // Regen und Böen gelten für die Stunde davor
+      if (d && w.temperature != null) d.t.push(w.temperature);
+      if (p && w.precipitation != null) p.r = (p.r || 0) + w.precipitation;
+      if (p && w.wind_gust_speed != null) p.g = Math.max(p.g || 0, w.wind_gust_speed);
+      last = w.timestamp;
+    }
+    return Object.keys(D).map(Number).filter(k => D[k].t.length).map(k => [k, Math.min(...D[k].t), Math.max(...D[k].t), D[k].t.length > 17 ? r2(mean(D[k].t)) : null, D[k].r == null ? null : r2(D[k].r), D[k].g]);
+  }
+  // nächste Reihe mit ähnlicher Höhe; Temperatur auf die Höhe des Ortes umgerechnet (0,65° je 100 m)
+  async function normal(loc) {
+    const k = 'norm_' + loc.id, c = await WK.load(k, null);
+    if (c && Math.abs(c.lat - loc.lat) < 0.03 && Math.abs(c.lon - loc.lon) < 0.05) return c;
+    const [N, el] = await Promise.all([getJson('data/normal.json'), getJson('https://api.open-meteo.com/v1/elevation?latitude=' + loc.lat + '&longitude=' + loc.lon).then(j => j.elevation[0]).catch(() => null)]);
+    const pick = L => {
+      let b = null, s = 1e9;
+      for (const x of L) { const km = Math.hypot((x[1] - loc.lat) * 111.2, (x[2] - loc.lon) * 111.2 * Math.cos(loc.lat * Math.PI / 180)), q = km + (el == null ? 0 : Math.abs(x[3] - el) / 10); if (km < 60 && q < s) { s = q; b = x; } }
+      return b;
+    };
+    const t = pick(N.t), n = pick(N.n), r = { lat: loc.lat, lon: loc.lon, t: t && { name: t[0], v: t.slice(4).map(v => r2(v + (el == null ? 0 : (t[3] - el) * 0.0065))) }, n: n && { name: n[0], v: n.slice(4) } };
+    WK.save(k, r).catch(() => {});
+    return r;
+  }
+  function review(loc, sel, pws, done) {
+    const M = month(rev.back), k = 'rev_' + (sel === 'pws' ? 'pws_' + pws.id : 'dwd_' + loc.id + '_' + loc.lat + '_' + loc.lon) + '_' + M.y + '_' + M.m, c = mem[k];
+    if (c && (rev.back > 0 || Date.now() - c.at < 30 * 6e4)) return { M, ...c };
+    if (failed[k] && Date.now() - failed[k] < 6e4) return { M, err: true };
+    if (!busy[k]) {
+      busy[k] = true;
+      Promise.all([sel === 'pws' ? daysPws(pws, M) : daysDwd(loc, M), normal(loc).catch(() => null)]).then(([days, norm]) => { mem[k] = { at: Date.now(), days, norm }; })
+        .catch(e => { failed[k] = Date.now(); console.warn('Rückblick', e.message); }).then(() => { busy[k] = false; done(); });
+    }
+    return c ? { M, ...c } : { M };
+  }
+  function summary(days, M, now) {
+    const T = days.filter(d => d[3] != null), R = days.filter(d => d[4] != null), G = days.filter(d => d[5] != null), low = days.reduce((a, d) => !a || d[1] < a[1] ? d : a, null), high = days.reduce((a, d) => !a || d[2] > a[2] ? d : a, null);
+    return { t: T.length ? mean(T.map(d => d[3])) : null, r: R.length ? R.reduce((a, d) => a + d[4], 0) : null, low, high, wet: R.reduce((a, d) => !a || d[4] > a[4] ? d : a, null), gust: G.reduce((a, d) => !a || d[5] > a[5] ? d : a, null),
+      frost: days.filter(d => d[1] < 0).length, ice: days.filter(d => d[2] < 0).length, warm: days.filter(d => d[2] >= 25).length, hot: days.filter(d => d[2] >= 30).length, rain: R.filter(d => d[4] >= 1).length,
+      miss: (now ? new Date().getDate() - 1 : M.n) - days.filter(d => !now || d[0] < new Date().getDate()).length };
+  }
+  function reviewHtml(loc, sel, pws, name, done) {
+    const btn = (a, t, off) => '<button class="rv-b" data-rev="' + a + '"' + (off ? ' disabled' : '') + '>' + t + '</button>';
+    if (!rev.open) return '<div class="rv">' + btn('open', 'Monatsrückblick anzeigen') + '</div>';
+    const x = review(loc, sel, pws, done), M = x.M, now = rev.back === 0, f0 = v => String(Math.round(v)).replace('-', '−'), on = d => ' am ' + d[0] + '.';
+    const head = '<div class="rv"><div class="rv-h"><button class="rv-n" data-rev="1" aria-label="Monat davor"' + (rev.back > 34 ? ' disabled' : '') + '>‹</button><h3>' + MON[M.m] + ' ' + M.y + (now ? ' bis heute' : '') + '</h3><button class="rv-n" data-rev="-1" aria-label="Monat danach"' + (now ? ' disabled' : '') + '>›</button></div>', end = btn('open', 'Rückblick schließen') + '</div>';
+    if (x.err) return head + '<p class="sk-note">Die Werte sind gerade nicht abrufbar. Bitte in einer Minute noch einmal versuchen.</p>' + end;
+    if (!x.days) return head + '<p class="sk-note">Lade Tageswerte …</p>' + end;
+    if (!x.days.length) return head + '<p class="sk-note">Für diesen Monat gibt es von ' + esc(name) + ' keine Werte.</p>' + end;
+    const D = x.days, s = summary(D, M, now), nt = x.norm && x.norm.t, nn = x.norm && x.norm.n, L = [];
+    const row = (a, b, c) => L.push('<div><dt>' + a + '</dt><dd>' + b + (c ? '<small>' + c + '</small>' : '') + '</dd></div>');
+    if (s.t != null) { const d = nt ? s.t - nt.v[M.m] : 0; row('Durchschnitt', f1(s.t) + '°', !nt ? '' : now ? 'üblich im ganzen Monat ' + f1(nt.v[M.m]) + '°' : Math.abs(d) < 0.3 ? 'wie üblich (' + f1(nt.v[M.m]) + '°)' : f1(Math.abs(d)) + '° ' + (d > 0 ? 'wärmer' : 'kälter') + ' als üblich'); }
+    if (s.r != null) row('Regen', f0(s.r) + ' mm', !nn ? '' : now ? 'üblich im ganzen Monat ' + nn.v[M.m] + ' mm' : f0(s.r / nn.v[M.m] * 100) + ' % der üblichen ' + nn.v[M.m] + ' mm');
+    row('Wärmster Wert', f1(s.high[2]) + '°', on(s.high)); row('Kältester Wert', f1(s.low[1]) + '°', on(s.low));
+    if (s.wet && s.wet[4] >= 1) row('Nassester Tag', f1(s.wet[4]) + ' mm', on(s.wet) + ', Regentage: ' + s.rain);
+    if (s.gust) row('Stärkste Böe', f0(s.gust[5]) + ' km/h', on(s.gust));
+    if (s.frost) row('Frosttage', s.frost, s.ice ? 'davon ' + s.ice + ' ganztags unter 0°' : 'nachts unter 0°');
+    if (s.warm) row('Sommertage', s.warm, s.hot ? 'davon ' + s.hot + ' ab 30°' : 'ab 25°');
+    // Spanne je Tag und Regen
+    const W = 360, top = 8, ch = 90, rh = 26, base = top + ch + rh + 6, step = (W - 18) / M.n; // rechts Platz für „0°“
+    let lo = s.low[1], hi = s.high[2]; if (hi - lo < 8) { const m = (hi + lo) / 2; lo = m - 4; hi = m + 4; }
+    const X = d => (d - 0.5) * step, Y = t => top + (hi - t) / (hi - lo) * ch, mr = Math.max(5, ...D.map(d => d[4] || 0));
+    let g = lo < 0 && hi > 0 ? '<line class="st-g" x1="0" x2="' + W + '" y1="' + Y(0).toFixed(1) + '" y2="' + Y(0).toFixed(1) + '"/><text x="' + W + '" y="' + (Y(0) - 3).toFixed(1) + '" text-anchor="end">0°</text>' : '';
+    for (const d of D) {
+      g += '<line class="rv-t" x1="' + X(d[0]).toFixed(1) + '" x2="' + X(d[0]).toFixed(1) + '" y1="' + Y(d[2]).toFixed(1) + '" y2="' + Math.max(Y(d[1]), Y(d[2]) + 0.5).toFixed(1) + '"/>';
+      if (d[4] >= 0.2) { const b = Math.max(1.5, d[4] / mr * rh); g += '<rect class="rbar" x="' + (X(d[0]) - 3.5).toFixed(1) + '" y="' + (base - b).toFixed(1) + '" width="7" height="' + b.toFixed(1) + '"/>'; }
+    }
+    for (const d of [1, 5, 10, 15, 20, 25, M.n]) if (d === M.n || d <= 25) g += '<text x="' + Math.max(5, X(d)).toFixed(1) + '" y="' + (base + 14) + '" text-anchor="middle">' + d + '</text>';
+    const svg = '<div class="st-ch"><svg viewBox="0 0 ' + W + ' ' + (base + 18) + '" role="img" aria-label="Temperaturspanne und Regen je Tag im ' + MON[M.m] + '">' + g + '</svg></div>';
+    const names = [...new Set([nt && nt.name, nn && nn.name].filter(Boolean))];
+    return head + '<dl class="rv-l">' + L.join('') + '</dl>' + svg + '<p class="sk-note">Striche: tiefster bis höchster Wert je Tag, Balken: Regen. Gemessen von ' + esc(name) + '.' + (names.length ? ' Üblich: Mittel 1991–2020, DWD (' + esc(names.join(', ')) + ').' : '') +
+      (s.miss > 0 ? (s.miss === 1 ? ' Es fehlt 1 Tag.' : ' Es fehlen ' + s.miss + ' Tage.') : '') + '</p>' + end;
+  }
+  function revClick(a) { if (a === 'open') { rev.open = !rev.open; rev.back = 0; } else rev.back = Math.max(0, Math.min(35, rev.back + +a)); }
+  window.WKStation = { history, correction, chart, corrHtml, hourly, fit, reviewHtml, revClick, summary };
 })();

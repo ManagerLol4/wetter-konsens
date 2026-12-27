@@ -75,7 +75,7 @@
     const L = await WKPegel.land(wsv);
     return { updated: L.updated, list: L.s.map(s => ({
       uuid: s.v == null ? s.id : 'land-' + s.id, land: s.v == null ? null : s.id.slice(0, 2), k: s.k, txt: s.txt, link: s.link, name: s.n, water: s.w, lat: s.la, lon: s.lo, dist: km(loc.lat, loc.lon, s.la, s.lo),
-      W: { v: s.v, ts: s.ts, state: s.st, unit: 'cm' }, Q: null, trend: s.d != null ? { d: s.d, h: s.dh } : null, inf: s.inf, il: s.il, stt: s.stt,
+      W: { v: s.v, ts: s.ts, state: s.st, unit: 'cm' }, Q: null, trend: s.d != null ? { d: s.d, h: s.dh } : null, inf: s.inf, il: s.il, erf: s.erf || 0, stt: s.stt,
     })).filter(s => s.dist <= 30 || WKPegel.isFav(s.uuid)) };
   }
   async function loadWsv(loc) {
@@ -158,7 +158,7 @@
       const id = uuid.slice(5);
       Promise.all([WKPegel.history(id), WKPegel.levels(), WKPegel.forecast(id).catch(() => null)]).then(([pts, all, fc]) => {
         const s = all.find(x => x.id === id) || {};
-        Object.assign(e, { status: 'ok', hourly: true, pts, mnw: s.mnw, mhw: s.mhw, mw: s.mw, fc: fc && fc.p, fcAt: fc && fc.at });
+        Object.assign(e, { status: 'ok', hourly: true, pts, mnw: s.mnw, mhw: s.mhw, mw: s.mw, fc: fc && fc.p, fcAt: fc && fc.at, est: !!(fc && fc.est), hi: fc && fc.hi });
       }).catch(() => { e.status = 'err'; e.t = Date.now() - TTL + 60e3; }).then(() => { if (rerenderFn) rerenderFn(); });
       return;
     }
@@ -267,7 +267,10 @@
     const hidden = refs.filter(r => shown.indexOf(r) < 0);
     const span = (t1 - P[0][0]) / 36e5;
     let cap = (span > 150 ? 'Wasserstand der letzten 7 Tage, ' : 'Wasserstand der letzten ' + (span < 48 ? Math.round(span) + ' Stunden, ' : Math.round(span / 24) + ' Tage, ')) + fmt(vmin) + ' bis ' + fmt(vmax) + ' cm.';
-    if (F.length) {
+    if (F.length && e.est) {
+      const k = e.fc.length - F.length, top = F.reduce((a, p) => p[1] > a[1] ? p : a), max = Math.max(...(e.hi || []).slice(k), top[1]), uhr = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+      cap = 'Eigene grobe Schätzung bis ' + uhr(F[F.length - 1][0]) + ' Uhr (gepunktet): ' + (top[1] >= end[1] + 3 ? 'steigt auf etwa ' + fmt(top[1]) + ' cm gegen ' + uhr(top[0]) + ' Uhr, möglich sind bis ' + fmt(max) + ' cm' : 'kein deutlicher Anstieg erwartet') + '. Berechnet aus Pegelverlauf und Regen, keine amtliche Vorhersage. ' + cap;
+    } else if (F.length) {
       const at = h => F.reduce((a, p) => Math.abs(p[0] - t1 - h * 36e5) < Math.abs(a[0] - t1 - h * 36e5) ? p : a), last = Math.round((F[F.length - 1][0] - t1) / 36e5);
       cap = 'Vorhersage (gepunktet): in 24 Stunden etwa ' + fmt(at(24)[1]) + ' cm' + (last > 30 ? ', in ' + (last > 47 ? '2 Tagen' : last + ' Stunden') + ' etwa ' + fmt(at(Math.min(48, last))[1]) + ' cm' : '') +
         (e.fcAt ? ' (Stand ' + new Date(e.fcAt).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + ' Uhr)' : '') + '. ' + cap;
@@ -277,7 +280,11 @@
     if (hidden.length) cap += ' ' + hidden.map(r => (r[0] === 'MHW' ? 'Mittleres Hochwasser' : 'Mittleres Niedrigwasser') + ' liegt bei ' + fmt(r[1]) + ' cm').join(', ') + '.';
     if (!refs.length && !s.inf) cap += ' Für diesen Pegel gibt es keine Kennwerte für Niedrig- und Hochwasser.';
     else if (e.mw != null) cap += ' Mittlerer Wasserstand ' + fmt(e.mw) + ' cm.';
-    if (s.il && s.inf) cap += ' Warnwerte des Betreibers: ' + s.inf.map((v, i) => s.il[i] + ' ab ' + fmt(v) + ' cm').join(', ') + '.';
+    if (s.il && s.inf) {
+      const L = s.inf.map((v, i) => s.il[i] + ' ab ' + fmt(v) + ' cm'), own = L.slice(0, s.erf), off = L.slice(s.erf);
+      if (own.length) cap += ' Erfahrungswerte aus den Messungen, nicht amtlich: ' + own.join(', ') + '.';
+      if (off.length) cap += ' Warnwerte des Betreibers: ' + off.join(', ') + '.';
+    }
     else if (s.inf) cap += ' Informationswerte des Landes: ' + s.inf.map(v => fmt(v)).join(' / ') + ' cm.';
     return '<div class="wt-chart">' + svg + '</div><p class="wt-cap">' + esc(cap) + '</p>' + landLink(s);
   }

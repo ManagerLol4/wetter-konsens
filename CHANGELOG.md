@@ -11,6 +11,15 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v46 – 27.12.2026 – ManagerLol4 (mit Claude)
+- **Pegel-Schätzung für Eschbach (Luhnshammer) und Morsbach**: grobe eigene Schätzung für die nächsten 6 Stunden aus Pegelverlauf, Radar und Regen-Vorhersage,
+  gepunktet im Verlauf (Pegel antippen). Keine amtliche Vorhersage.
+- **Erfahrungswerte**: Beide Pegel haben jetzt Schwellen für „ungewöhnlich hoch“ und „sehr hoch“ aus den gemessenen Höchstständen, als nicht amtlich gekennzeichnet.
+- **Monatsrückblick** unter „Gemessen“: Temperatur, Regen, Frosttage und Höchstwerte der gewählten Station, verglichen mit dem Mittel 1991–2020.
+- **Home Assistant**: Nachricht für den Arbeitsweg an Arbeitstagen; Abendvorschau wird an die eigene Station angepasst, wenn es im Test hilft.
+- Technik: `homeassistant/wk_schaetzung.py` (Modell und Testergebnisse im Kopf), `wk_station.py`, `ERFAHRUNG` in `wk_pegel.py` (Feld `erf` in pegel.json),
+  `est`/`hi` in vorhersage.json, `reviewHtml` in `docs/station.js`, `docs/data/normal.json` (DWD-Mittelwerte), GitHub-Aktionen auf aktuelle Versionen.
+
 ## v45 – 27.12.2026 – ManagerLol4 (mit Claude)
 - **Widget 1.1 in neuem Design**: Hintergrund und Symbol je nach Wetter, die nächsten 12 Stunden, Regen der nächsten 2 Stunden als Balken und Pegel als Kacheln
   (rot ab Warnwert). Je höher man das Widget zieht, desto mehr zeigt es. Neu laden unter Einstellungen → Widget für den Startbildschirm.

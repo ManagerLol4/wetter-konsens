@@ -24,11 +24,11 @@ jobs:
       group: icon
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: docs/data/icon
           key: icon-neu
@@ -43,7 +43,7 @@ jobs:
           # unvollständige Abrufe nicht speichern, dann bleibt der letzte gute Stand
           if [ "$(alter)" -lt 25 ]; then echo "neu=ja" >> "$GITHUB_OUTPUT"; fi
       - if: steps.holen.outputs.neu == 'ja'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: docs/data/icon
           key: icon-${{ github.run_id }}-${{ github.run_attempt }}
@@ -57,8 +57,8 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: NINA-Warnungen holen
@@ -79,7 +79,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
       - name: Regen-Vorhersage ICON-EU aus dem Zwischenspeicher nehmen (Auftrag „icon“)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         continue-on-error: true
         with:
           path: docs/data/icon
@@ -90,22 +90,22 @@ jobs:
         run: node scripts/icon.mjs
         continue-on-error: true
         timeout-minutes: 6
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: docs
       # GitHub findet das eben hochgeladene Paket manchmal erst Sekunden später
       # („No artifacts named github-pages“). Dann kurz warten und bis zu zweimal neu versuchen.
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
         continue-on-error: true
       - if: steps.deployment.outcome == 'failure'
         run: sleep 30
       - id: deployment2
         if: steps.deployment.outcome == 'failure'
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
         continue-on-error: true
       - if: steps.deployment.outcome == 'failure' && steps.deployment2.outcome == 'failure'
         run: sleep 60
       - if: steps.deployment.outcome == 'failure' && steps.deployment2.outcome == 'failure'
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

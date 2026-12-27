@@ -68,19 +68,26 @@ rest:
         icon: mdi:snowflake-alert
         value_template: >
           {% set h = value_json.hourly %}{% set o = namespace(k=0, g=0, t=[]) %}
+          {# Abweichung der Modelle an der eigenen Station abziehen #}
+          {% set k = state_attr('sensor.wetter_konsens_stationsabgleich','korrektur') or [0] * 24 %}{% set z = (now().utcoffset().total_seconds() / 3600) | int %}{% set c = namespace(s=0) %}{% for i in range(4, 10) %}{% set c.s = c.s + k[(i - z) % 24] / 6 %}{% endfor %}
           {% for m in ['icon_seamless', 'ecmwf_ifs025', 'meteofrance_seamless'] %}
             {% set T = h['temperature_2m_' ~ m] %}{% set D = h['dew_point_2m_' ~ m] %}{% set C = h['cloud_cover_' ~ m] %}{% set P = h['precipitation_' ~ m] %}
             {% set n = namespace(k=false, g=false) %}
             {% for i in range(28, 34) if T[i] is number %}
-              {% set o.t = o.t + [T[i]] %}
+              {% set t = T[i] - c.s %}{% set o.t = o.t + [t] %}
               {# Scheiben kühlen bei klarem Himmel bis etwa 4 Grad unter die Luft ab; Reif braucht dazu genug Feuchte #}
-              {% set s = T[i] - 4 * (1 - (C[i] if C[i] is number else 100) / 100) %}
+              {% set s = t - 4 * (1 - (C[i] if C[i] is number else 100) / 100) %}
               {% if s <= -0.5 and D[i] is number and s <= D[i] %}{% set n.k = true %}{% endif %}
-              {% if T[i] <= 1 and ((P[i - 2:i + 1] | select('number') | list | sum) >= 0.2) %}{% set n.g = true %}{% endif %}
+              {% if t <= 1 and ((P[i - 2:i + 1] | select('number') | list | sum) >= 0.2) %}{% set n.g = true %}{% endif %}
             {% endfor %}
             {% if n.k %}{% set o.k = o.k + 1 %}{% endif %}{% if n.g %}{% set o.g = o.g + 1 %}{% endif %}
           {% endfor %}
           {{ o.k }}|{{ o.g }}|{{ (o.t | min | round(0) | int) if o.t else '' }}
+
+# Abgleich mit der eigenen Wetterstation und Wetter für den Arbeitsweg (Skript und Einstellungen: /config/wetter_konsens/)
+shell_command:
+  wetter_konsens_station: python3 /config/wetter_konsens/wk_station.py stand {{ state_attr('zone.home','latitude') }} {{ state_attr('zone.home','longitude') }}
+  wetter_konsens_weg: python3 /config/wetter_konsens/wk_station.py weg {{ state_attr('zone.home','latitude') }} {{ state_attr('zone.home','longitude') }}
 
 input_text:
   wetter_konsens_gemeldet:
@@ -88,6 +95,35 @@ input_text:
     max: 255
 
 template:
+  # Alle 6 Stunden: Wie weit lagen die Vorhersagen vom Vortag an der eigenen Station daneben? Angepasst wird nur, wenn es im Test hilft
+  - triggers:
+      - trigger: time_pattern
+        hours: "/6"
+        minutes: 25
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+    actions:
+      - action: shell_command.wetter_konsens_station
+        response_variable: lauf
+        continue_on_error: true
+      - variables:
+          r: "{{ (lauf.stdout | from_json(default={})) if lauf is defined and lauf.returncode == 0 and lauf.stdout else {} }}"
+      - condition: template
+        value_template: "{{ r.tage is defined }}"
+    sensor:
+      - name: "Wetter-Konsens Stationsabgleich"
+        unique_id: wetter_konsens_stationsabgleich
+        icon: mdi:thermometer-check
+        state: "{{ 'aktiv' if r.aktiv else 'nicht nötig' if r.fehler is defined else 'sammelt noch' }}"
+        attributes:
+          station: "{{ r.name }}"
+          tage: "{{ r.tage }}"
+          abweichung: "{{ r.abweichung | default(none) }}"
+          fehler: "{{ r.fehler | default(none) }}"
+          fehler_angepasst: "{{ r.fehler_angepasst | default(none) }}"
+          korrektur: "{{ r.korrektur }}"
   - sensor:
       - name: "Wetter-Konsens morgen"
         unique_id: wetter_konsens_morgen
@@ -103,12 +139,15 @@ template:
             {% set d = state_attr('sensor.wetter_konsens_rohdaten','daily') or {} %}
             {% set ns = namespace(v=[]) %}
             {% for k in d if k.startswith('temperature_2m_min_') and d[k][1] is number %}{% set ns.v = ns.v + [d[k][1]] %}{% endfor %}
-            {{ (ns.v | sum / ns.v | count) | round(1) if ns.v else none }}
+            {# an die eigene Station angepasst: Tiefstwerte fallen meist zwischen 4 und 8 Uhr #}
+            {% set k = state_attr('sensor.wetter_konsens_stationsabgleich','korrektur') or [0] * 24 %}{% set z = (now().utcoffset().total_seconds() / 3600) | int %}{% set c = namespace(s=0) %}{% for i in range(4, 8) %}{% set c.s = c.s + k[(i - z) % 24] / 4 %}{% endfor %}
+            {{ (ns.v | sum / ns.v | count - c.s) | round(1) if ns.v else none }}
           hoechstwert: >
             {% set d = state_attr('sensor.wetter_konsens_rohdaten','daily') or {} %}
             {% set ns = namespace(v=[]) %}
             {% for k in d if k.startswith('temperature_2m_max_') and d[k][1] is number %}{% set ns.v = ns.v + [d[k][1]] %}{% endfor %}
-            {{ (ns.v | sum / ns.v | count) | round(1) if ns.v else none }}
+            {% set k = state_attr('sensor.wetter_konsens_stationsabgleich','korrektur') or [0] * 24 %}{% set z = (now().utcoffset().total_seconds() / 3600) | int %}{% set c = namespace(s=0) %}{% for i in range(12, 16) %}{% set c.s = c.s + k[(i - z) % 24] / 4 %}{% endfor %}
+            {{ (ns.v | sum / ns.v | count - c.s) | round(1) if ns.v else none }}
           regen_mm: >
             {% set d = state_attr('sensor.wetter_konsens_rohdaten','daily') or {} %}
             {% set ns = namespace(v=[]) %}
@@ -189,6 +228,44 @@ automation:
           data:
             tag: wetter-konsens-morgen
             group: wetter-konsens
+
+  - id: wetter_konsens_arbeitsweg
+    alias: "Wetter-Konsens: Arbeitsweg"
+    description: "Schickt an Arbeitstagen um 5:40 das Wetter für Hin- und Rückweg. Nicht am Wochenende, an Feiertagen in NRW und im Urlaubsmodus. Zeiten stehen in /config/wetter_konsens/station.json."
+    mode: single
+    triggers:
+      - trigger: time
+        at: "05:40:00"
+    conditions:
+      - condition: time
+        weekday: [mon, tue, wed, thu, fri]
+      - condition: template
+        value_template: "{{ not is_state('binary_sensor.feiertag_nrw', 'on') and not is_state('input_boolean.ki_urlaubsmodus', 'on') }}"
+    actions:
+      - repeat:
+          # Internet kurz weg: bis zu dreimal versuchen
+          sequence:
+            - if: "{{ repeat.index > 1 }}"
+              then:
+                - delay: "00:02:00"
+            - action: shell_command.wetter_konsens_weg
+              response_variable: lauf
+              continue_on_error: true
+          until: "{{ repeat.index >= 3 or (lauf is defined and lauf.returncode == 0) }}"
+      - condition: template
+        value_template: "{{ lauf is defined and lauf.returncode == 0 }}"
+      - variables:
+          m: "{{ lauf.stdout | from_json }}"
+      - action: notify.mobile_app_s24_ultra
+        data:
+          title: "{{ m.titel }}"
+          message: "{{ m.text }}"
+          data:
+            tag: wetter-konsens-weg
+            group: wetter-konsens
+            channel: Wetterhinweise
+            priority: high
+            ttl: 0
 
   - id: wetter_konsens_regen_gleich
     alias: "Wetter-Konsens: Regen in Kürze"

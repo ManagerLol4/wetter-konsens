@@ -90,6 +90,17 @@
 .st-d { fill: var(--rain); }
 .st-g { stroke: var(--rule2); stroke-width: 1; }
 .st-c { margin: 0 0 16px; }
+.rv { margin: 0 0 18px; }
+.rv-h { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; }
+.rv-h h3 { margin: 0; font-size: 15.5px; font-weight: 600; }
+.rv-n { width: 44px; height: 44px; font-size: 24px; line-height: 1; border-radius: 50%; color: var(--ink); }
+.rv-n:disabled { opacity: .3; }
+.rv-b { min-height: 44px; padding: 0; font-size: 15px; color: var(--rain); }
+.rv-l { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin: 0 0 14px; }
+.rv-l dt { font-size: 13px; color: var(--muted); }
+.rv-l dd { margin: 0; font-size: 18px; font-weight: 600; }
+.rv-l small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); line-height: 1.35; }
+.rv-t { stroke: var(--sun); stroke-width: 5; stroke-linecap: round; }
 .st-c .sk-note { margin-top: 4px; }
 .ob-own { margin: 4px 0 8px; font-size: 15.5px; font-weight: 600; display: flex; justify-content: space-between; }
 .ob-own span { font-weight: 400; font-size: 13px; color: var(--muted); }

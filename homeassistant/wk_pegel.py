@@ -5,7 +5,7 @@ und die Länderportale keinen Abruf direkt aus der App zulassen.
 Ablage: /config/wetter_konsens/wk_pegel.py, daneben merkt sich das Skript den Verlauf.
 Ziel: Zweig „pegel-daten“ im App-Repo, immer genau ein Commit (keine wachsende Historie):
   pegel.json            aktuelle Werte, Kennwerte, Trend, Gewässerart (bach/fluss), Stand je Land
-  vorhersage.json       Wasserstandsvorhersage (bisher Rheinland-Pfalz), alle 3 Std. neu
+  vorhersage.json       Wasserstandsvorhersage: Rheinland-Pfalz (alle 3 Std. neu) und eigene Schätzung für zwei Bäche (wk_schaetzung.py)
   verlauf-<land>.json   stündlicher Verlauf der letzten 7 Tage (NRW und Rheinland-Pfalz sofort, sonst ab dem ersten Lauf)
 Jedes Land ist eine eigene Quelle: Fällt eine aus, laufen die anderen weiter.
 Zugang: Zeile  wetter_konsens_github: "<Token>"  in /config/secrets.yaml (fein abgestuftes Token, nur dieses Repo, Contents: Read and write).
@@ -214,6 +214,11 @@ def bb(lhp):
 WUPPER = {"SETA": ("Ablauf Eschbachtalsperre", "Eschbach", 51.1590, 7.2340, 5.85), "SLUH": ("Luhnshammer", "Eschbach", 51.1498, 7.1568, 28.33)}
 
 
+# Erfahrungswerte für Pegel ohne (passende) amtliche Schwelle, aus den gemessenen Höchstständen; stehen vor den Warnwerten des Betreibers.
+# Morsbach (Tagesmaxima 12/2025 bis 12/2026): 90 cm rund 3-mal, 130 cm einmal im Jahr. Luhnshammer (3/2023 bis 8/2026): 90 cm rund 2-mal, Höchststand 100 cm
+ERFAHRUNG = {"nw-2736633000100": [(90, "ungewöhnlich hoch"), (130, "sehr hoch")], "wv-SLUH": [(90, "ungewöhnlich hoch")]}
+
+
 def wv(lhp):
     base = "https://hochwasserportal.wupperverband.de/"
     for no, (n, w, la, lo, km2) in WUPPER.items():
@@ -330,6 +335,10 @@ def collect():
         fill(a, [(s["ts"], s["v"])])
         o = {"id": s["id"], "n": s["n"], "w": s["w"], "k": kind(s, size), "la": s["la"], "lo": s["lo"], "v": s["v"], "ts": int(s["ts"] * 1000)}
         o.update({k: s[k] for k in ("l", "mnw", "mw", "mhw", "km2", "inf", "il", "link") if s.get(k)})
+        e = ERFAHRUNG.get(s["id"])
+        if e:
+            alt = list(zip(o.get("inf") or [], o.get("il") or []))
+            o.update(inf=[v for v, _ in e + alt][:3], il=[k for _, k in e + alt][:3], erf=len(e))
         if s.get("tide"):
             o["tide"] = 1  # Ebbe und Flut: Trend sagt nichts aus
         else:
@@ -340,7 +349,7 @@ def collect():
                 o["d"], o["dh"] = s["v"] - a[old], i - old
         out.append(o)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    files = {"pegel.json": {"updated": now, "missing": sorted(errors), "s": out}, "vorhersage.json": forecasts(stations)}
+    files = {"pegel.json": {"updated": now, "missing": sorted(errors), "s": out}, "vorhersage.json": estimates(forecasts(stations), stations, hist, end)}
     for k in SOURCES:
         files["verlauf-%s.json" % k] = {"end": end, "s": {i: a for i, a in hist.items() if i.startswith(k + "-")}}
     return files, errors
@@ -375,6 +384,22 @@ def forecasts(stations):
     with ThreadPoolExecutor(8) as ex:
         s = dict(x for x in ex.map(one, want) if x and x[1]["p"])
     return {"t": int(START), "s": s} if s else old
+
+
+def estimates(fc, stations, hist, end):
+    """Eigene Schätzung für einzelne Bäche ergänzen (bei jedem Lauf neu)"""
+    fc = {"t": fc["t"], "s": {k: v for k, v in fc["s"].items() if not v.get("est")}}
+    if time.time() > SEED_UNTIL:
+        return fc
+    try:
+        import wk_schaetzung
+        # Stundenwerte sind jeweils der letzte Messwert der Stunde
+        rows = {s["id"]: (s["v"], s["ts"], [((end - HOURS + 1 + i) * H + 3000, v) for i, v in enumerate(hist[s["id"]]) if v is not None])
+                for s in stations if s["id"] in wk_schaetzung.PEGEL}
+        fc["s"].update(wk_schaetzung.alle(rows))
+    except Exception as e:
+        print("Schätzung: %s" % e, file=sys.stderr)
+    return fc
 
 
 # ---------- Veröffentlichen ----------
