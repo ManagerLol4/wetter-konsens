@@ -747,7 +747,7 @@
     p += sw('nina', st.nina, 'NINA-Warnungen', 'Bevölkerungsschutz: MoWaS, KATWARN, BIWAPP, Hochwasser, Polizei');
     if (md !== 'big') p += '<div class="row"><label for="s_dwdMin">DWD ab Stufe</label><select id="s_dwdMin" data-set="dwdMin">' + DWD_MIN.map(o => '<option value="' + o[0] + '"' + (st.dwdMin === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div>';
     p += sw('rainSoon', st.rainSoon, 'Regen in Kürze', 'in Deutschland nach Regenradar, sonst nach den Modellen');
-    p += sw('scrape', st.scrape !== false, 'Scheiben kratzen', 'wenn Autoscheiben über Nacht zufrieren dürften');
+    p += sw('scrape', st.scrape !== false, 'Gefrorene Autoscheiben', 'Warnung, wenn du morgens kratzen musst');
     p += sw('snow', st.snow, 'Schnee') + '</div>';
     // Rentnermodus: es gibt nur diesen einen Abschnitt, daher offen lassen
     h += md === 'big' ? '<h2 class="grp">Benachrichtigungen</h2>' + p : setFold('set_push', 'Benachrichtigungen', p);

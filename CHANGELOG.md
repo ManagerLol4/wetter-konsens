@@ -11,6 +11,12 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v47 – 27.12.2026 – ManagerLol4 (mit Claude)
+- **Warnung „Autoscheiben morgen früh gefroren“** mit Uhrzeit und Temperatur. War bisher nur ein unauffälliger Hinweis und kam nur bei klarem Himmel;
+  jetzt auch, wenn ein nasses oder verschneites Auto überfriert.
+- **Home Assistant**: Die Nachricht für den Arbeitsweg entfällt, wenn im Kalender Urlaub, Krankheit oder ein freier Tag steht.
+- Technik: `scrape()` in `docs/core.js`; Kalender steht in station.json (nur in Home Assistant), Prüfung in `wetter_konsens.yaml`.
+
 ## v46 – 27.12.2026 – ManagerLol4 (mit Claude)
 - **Pegel-Schätzung für Eschbach (Luhnshammer) und Morsbach**: grobe eigene Schätzung für die nächsten 6 Stunden aus Pegelverlauf, Radar und Regen-Vorhersage,
   gepunktet im Verlauf (Pegel antippen). Keine amtliche Vorhersage.

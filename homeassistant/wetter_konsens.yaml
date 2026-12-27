@@ -231,7 +231,7 @@ automation:
 
   - id: wetter_konsens_arbeitsweg
     alias: "Wetter-Konsens: Arbeitsweg"
-    description: "Schickt an Arbeitstagen um 5:40 das Wetter für Hin- und Rückweg. Nicht am Wochenende, an Feiertagen in NRW und im Urlaubsmodus. Zeiten stehen in /config/wetter_konsens/station.json."
+    description: "Schickt an Arbeitstagen um 5:40 das Wetter für Hin- und Rückweg. Nicht am Wochenende, an Feiertagen in NRW, im Urlaubsmodus und wenn im Kalender Urlaub, krank oder frei steht. Zeiten und Kalender stehen in /config/wetter_konsens/station.json."
     mode: single
     triggers:
       - trigger: time
@@ -256,6 +256,27 @@ automation:
         value_template: "{{ lauf is defined and lauf.returncode == 0 }}"
       - variables:
           m: "{{ lauf.stdout | from_json }}"
+          termine: {}
+      # Urlaub im Kalender? Ist der Kalender nicht erreichbar, kommt die Nachricht trotzdem
+      - if: "{{ m.kalender | count > 0 }}"
+        then:
+          - action: calendar.get_events
+            continue_on_error: true
+            target:
+              entity_id: "{{ m.kalender }}"
+            data:
+              start_date_time: "{{ m.von }}"
+              end_date_time: "{{ m.bis }}"
+            response_variable: termine
+      # zählt nur, was den ganzen Arbeitstag abdeckt (ganztägig oder mehrtägig)
+      - condition: template
+        value_template: >
+          {% set ns = namespace(frei=false) %}
+          {% for k in (termine or {}).values() %}{% for e in k.events %}
+            {% if e.summary | default('', true) | regex_search('urlaub|krank|gleittag|gleitzeit|überstunden|brückentag|elternzeit|^\\s*frei(er tag)?\\s*$', ignorecase=true)
+                  and as_timestamp(e.start) <= as_timestamp(m.von) and as_timestamp(e.end) >= as_timestamp(m.bis) %}{% set ns.frei = true %}{% endif %}
+          {% endfor %}{% endfor %}
+          {{ not ns.frei }}
       - action: notify.mobile_app_s24_ultra
         data:
           title: "{{ m.titel }}"

@@ -4,7 +4,8 @@ Aufruf (siehe wetter_konsens.yaml):
   wk_station.py stand <Breite> <Länge>   vergleicht die Vorhersagen vom Vortag mit der Station (Langzeitstatistik von Home Assistant)
   wk_station.py weg <Breite> <Länge>     Nachricht für Hin- und Rückweg heute
 Einstellungen stehen nur in Home Assistant: /config/wetter_konsens/station.json
-  {"temperatur": "sensor.…", "name": "…", "hin": ["06:10", "06:30"], "rueck": ["14:15", "14:45"]}
+  {"temperatur": "sensor.…", "name": "…", "hin": ["06:10", "06:30"], "rueck": ["14:15", "14:45"],
+   "kalender": ["calendar.…"]}   an Tagen mit Urlaub darin entfällt die Nachricht (prüft die Automation)
 Die Anpassung wird nur benutzt, wenn sie im Test an den jüngsten 40 % der Zeit mindestens 0,1° bringt (wie in der App, docs/station.js).
 """
 import json, os, sqlite3, statistics, sys, time
@@ -151,7 +152,8 @@ def weg(lat, lon):
             regen = sum(mm for t, mm in r.items() if a - 300 < t <= b + 300)
     except Exception as e:  # ohne Radar gelten die Modelle
         print("Radar: %s" % e, file=sys.stderr)
-    return nachricht(strecke(h, i0, *c["hin"], korr, off, regen), strecke(h, i0, *c["rueck"], korr, off), c)
+    m = nachricht(strecke(h, i0, *c["hin"], korr, off, regen), strecke(h, i0, *c["rueck"], korr, off), c)
+    return dict(m, kalender=c.get("kalender", []), von="%s %s:00" % (heute, c["hin"][0]), bis="%s %s:00" % (heute, c["rueck"][1]))
 
 
 if __name__ == "__main__":

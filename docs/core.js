@@ -467,16 +467,22 @@
 
   // ---------- Ereignisse & Warnungen ----------
   // Morgens zwischen 4 und 9 Uhr zugefrorene Scheiben? Glas kühlt bei klarem Himmel bis etwa 4 Grad unter die Luft ab;
-  // Reif gibt es, wenn es dabei unter 0 Grad und unter den Taupunkt fällt.
+  // Reif gibt es, wenn es dabei unter 0 Grad und unter den Taupunkt fällt. Ist das Auto noch nass vom Regen oder verschneit
+  // (Niederschlag in den 8 Stunden davor), reicht Frost auch bei Wolken. Liefert den ersten betroffenen Morgen mit erster und letzter Stunde.
   function scrape(cons) {
-    for (const h of cons.hourly.slice(0, 22)) {
-      const l = localHour(h.ts, cons.offset);
-      if (l < 4 || l > 9 || !h.T || !h.RH) continue;
+    let r = null;
+    const H = cons.hourly.slice(0, 26);
+    for (let i = 0; i < H.length; i++) {
+      const h = H[i], l = localHour(h.ts, cons.offset), date = dayKey(h.ts, cons.offset);
+      if (l < 4 || l > 9 || !h.T || !h.RH || (r && r.date !== date)) continue;
       const T = h.T.mean, g = Math.log(Math.max(1, h.RH.mean) / 100) + 17.62 * T / (243.12 + T), dew = 243.12 * g / (17.62 - g);
       const glass = T - 4 * (1 - (h.C ? h.C.mean : 100) / 100);
-      if (glass <= -0.5 && glass <= dew) return { ts: h.ts, T, date: dayKey(h.ts, cons.offset) };
+      const wet = T <= -0.5 && H.slice(Math.max(0, i - 8), i + 1).some(x => x.pp >= 50);
+      if (!wet && !(glass <= -0.5 && glass <= dew)) continue;
+      if (!r) r = { date, from: l, to: l, T, wet };
+      else { r.to = l; r.T = Math.min(r.T, T); r.wet = r.wet || wet; }
     }
-    return null;
+    return r;
   }
   // Glätte: Niederschlag und höchstens 1 Grad in derselben Stunde; null, wenn es für den Tag keine Stundenwerte gibt
   function icyHour(cons, date) {
@@ -574,9 +580,9 @@
 
     const sc = settings.scrape !== false && scrape(cons);
     if (sc) ev.push({
-      key: loc.id + '|scrape|' + sc.date, level: 'info', source: 'Modelle',
-      title: '🚗 ' + (sc.date === today ? 'Heute' : 'Morgen') + ' früh Scheiben kratzen – ' + where,
-      body: 'Bei etwa ' + fmt(sc.T) + ' °C und wenig Wolken frieren Autoscheiben zu.',
+      key: loc.id + '|scrape|' + sc.date, level: 'warn', source: 'Modelle',
+      title: '🚗 Autoscheiben ' + (sc.date === today ? 'heute' : 'morgen') + ' früh gefroren – ' + where,
+      body: (sc.from === sc.to ? 'Gegen ' + sc.from : 'Zwischen etwa ' + sc.from + ' und ' + sc.to) + ' Uhr, bei etwa ' + fmt(sc.T) + ' °C. ' + (sc.wet ? 'Nässe oder Schnee friert auf dem Auto fest. ' : 'Bei wenig Wolken bildet sich Reif. ') + 'Plane Zeit zum Kratzen ein.',
     });
 
     // Regen in Kürze: in Deutschland nach Radar, sonst nach den Modellen
