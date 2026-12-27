@@ -6,6 +6,7 @@
     ['Vorhersage (Open-Meteo)', 'https://api.open-meteo.com/v1/forecast?latitude=51&longitude=10&hourly=temperature_2m&forecast_days=1&_='],
     ['Vorhersage (MET Norway)', 'https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=51&lon=10'],
     ['DWD-Daten (Bright Sky)', 'https://api.brightsky.dev/current_weather?lat=51&lon=10&max_dist=100000'],
+    ['Archiv für Modell-Rangliste (Open-Meteo)', 'https://previous-runs-api.open-meteo.com/v1/forecast?latitude=51&longitude=10&hourly=temperature_2m_previous_day1&forecast_days=1&_='],
     ['Kartenhintergrund (OpenFreeMap)', 'https://tiles.openfreemap.org/styles/dark'],
     ['Radar weltweit (RainViewer)', 'https://api.rainviewer.com/public/weather-maps.json'],
     ['Pegel Bund (PEGELONLINE)', 'https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json?ids=KOBLENZ'],

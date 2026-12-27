@@ -44,6 +44,8 @@
     extended: false,         // Erweiterte Anzeige: Bereich Umwelt, alle Modelle als Linien, Karten-Zusätze (Vierfach, Wind, Satellit, Warngebiete, Pegel, Talsperren)
     big: false,              // Ansicht „Leicht lesbar“: große Schrift, nur das Wichtigste (hat Vorrang vor extended/feat)
     feat: {},              // einzelne Zusatzfunktionen ohne Erweiterten Modus: env (Umwelt), models (Modellvergleich), mapx (Karten-Extras), tune (Feineinstellungen)
+    weighted: false,         // bessere Modelle bei der Temperatur stärker zählen (Gewichte aus skill.js)
+    pwsId: '', pwsKey: '',   // eigene Wetterstation bei Weather Underground; bleibt nur auf diesem Gerät
     favorites: [],           // Lieblingsmodelle (Quellen-IDs) für den Vergleich
   };
 
@@ -210,6 +212,33 @@
     }));
   }
 
+  // Regenradar des DWD für den Ort: jetzt bis +2 Std. in 5-Minuten-Schritten, Mittel über etwa 3×3 km. Nur Deutschland, sonst null.
+  async function fetchRadar(loc) {
+    const j = await getJSON('https://api.brightsky.dev/radar?lat=' + loc.lat + '&lon=' + loc.lon + '&distance=2000&format=plain&date=' + new Date(Date.now() - 3e5).toISOString().slice(0, 19) + 'Z', 10000);
+    const at = j.latlon_position, x = at && Math.round(at.x), y = at && Math.round(at.y);
+    if (x == null || x < 0 || y < 0) return null;
+    const v = (j.radar || []).map(f => {
+      const c = (f.precipitation_5 || []).slice(Math.max(0, y - 1), y + 2).flatMap(r => r.slice(Math.max(0, x - 1), x + 2)).filter(n => n != null);
+      return [Date.parse(f.timestamp) / 1000, c.length ? c.reduce((a, b) => a + b, 0) / c.length / 100 : null]; // mm in 5 Min.
+    }).filter(p => p[1] != null);
+    return v.length > 6 ? v : null;
+  }
+  // Auswertung: { state: 'dry' | 'soon' | 'rain', inMin, forMin, open (Ende nicht absehbar), mm, until } oder null, wenn zu alt
+  function nowcast(data, nowTs) {
+    nowTs = nowTs || Date.now() / 1000;
+    const v = ((data && data.radar) || []).filter(p => p[0] > nowTs - 300);
+    if (v.length < 6) return null;
+    const wet = i => v[i] && v[i][1] >= 0.02, min = i => Math.max(0, Math.round((v[i][0] - nowTs) / 300) * 5);
+    let b = -1;
+    for (let i = 0; i < v.length && b < 0; i++) if (wet(i) && (i === v.length - 1 || wet(i + 1))) b = i;
+    const until = min(v.length - 1);
+    if (b < 0) return { state: 'dry', until };
+    // Pausen bis 10 Minuten zählen als durchgehender Regen
+    let e = b, mm = 0;
+    for (let i = b; i < v.length && i - e <= 3; i++) if (wet(i)) { e = i; mm += v[i][1]; }
+    return { state: b === 0 ? 'rain' : 'soon', ts: v[b][0], inMin: min(b), forMin: (e - b + 1) * 5, open: e >= v.length - 3, mm, until };
+  }
+
   // NINA (Bundesamt für Bevölkerungsschutz): Datei wird alle 10 Min. von einem GitHub-Ablauf erzeugt
   function inRing(x, y, ring) {
     let c = false;
@@ -233,12 +262,14 @@
     const off = settings.disabled || [];
     const om = OM_MODELS.map(m => m.id).filter(id => !off.includes(id));
     const status = {};
-    const [omR, yrR, alR, niR, mxR] = await Promise.allSettled([
+    const [omR, yrR, alR, niR, mxR, raR, skR] = await Promise.allSettled([
       fetchOpenMeteo(loc, om),
       off.includes('yr') ? Promise.resolve(null) : fetchYr(loc),
       settings.dwd ? fetchAlerts(loc) : Promise.resolve([]),
       settings.nina ? fetchNina(loc) : Promise.resolve({ list: [] }),
       off.includes('mosmix') ? Promise.resolve([]) : fetchMosmix(loc),
+      fetchRadar(loc),
+      settings.weighted ? load('skill_' + loc.id, null) : null,
     ]);
     const nina = niR.status === 'fulfilled' ? niR.value.list : [];
     if (niR.status === 'fulfilled') status.nina = 'ok'; else status.nina = 'Fehler: ' + niR.reason.message;
@@ -267,7 +298,7 @@
       }
       if (omR.status !== 'fulfilled' && prev.offset != null) { offset = prev.offset; tz = prev.tz; }
     }
-    return { v: DATA_VERSION, fetched: Date.now(), offset, tz, series, alerts, nina, status, kept };
+    return { v: DATA_VERSION, fetched: Date.now(), offset, tz, series, alerts, nina, status, kept, radar: raR.status === 'fulfilled' ? raR.value : null, w: (skR.value && skR.value.w) || null };
   }
 
   // Punktvorhersage für einen angetippten Kartenpunkt: wenige Quellen, nur 3 Tage
@@ -285,10 +316,13 @@
   }
 
   // ---------- Konsens ----------
-  function stats(vals) {
+  // ws: Gewicht je Wert (freiwillig), wirkt nur auf den Mittelwert
+  function stats(vals, ws) {
+    if (ws) ws = ws.filter((w, i) => vals[i] != null);
     vals = vals.filter(v => v != null);
     if (!vals.length) return null;
-    const sum = vals.reduce((a, b) => a + b, 0), mean = sum / vals.length;
+    const sum = vals.reduce((a, b) => a + b, 0);
+    const mean = ws ? vals.reduce((a, b, i) => a + b * ws[i], 0) / ws.reduce((a, b) => a + b, 0) : sum / vals.length;
     const sd = Math.sqrt(vals.reduce((a, b) => a + (b - mean) * (b - mean), 0) / vals.length);
     return { mean, sd, min: Math.min(...vals), max: Math.max(...vals), n: vals.length, vals };
   }
@@ -351,6 +385,7 @@
     nowTs = nowTs || Math.floor(Date.now() / 1000);
     const off = data.offset;
     const ids = Object.keys(data.series);
+    const wt = arr => data.w ? arr.map(p => data.w[p.id] || 1) : null;
     // Stündlich: nächste 48 Std.
     const start = Math.floor(nowTs / HOUR) * HOUR;
     const byHour = {};
@@ -360,7 +395,7 @@
     }
     const hourly = Object.keys(byHour).map(Number).sort((a, b) => a - b).map(ts => {
       const arr = byHour[ts];
-      const T = stats(arr.map(p => p.t)), P = stats(arr.map(p => p.p)), G = stats(arr.map(p => p.g)), C = stats(arr.map(p => p.c));
+      const T = stats(arr.map(p => p.t), wt(arr)), P = stats(arr.map(p => p.p)), G = stats(arr.map(p => p.g)), C = stats(arr.map(p => p.c));
       const withP = arr.filter(p => p.p != null);
       const pp = withP.length ? Math.round(100 * withP.filter(p => p.p >= 0.1).length / withP.length) : 0;
       // Windrichtung: Mittel über Vektoren (sonst ergäbe 350° und 10° fälschlich 180°)
@@ -386,7 +421,7 @@
       const pp = withP.length ? Math.round(100 * withP.filter(d => d.p >= 0.5).length / withP.length) : 0;
       const cats = arr.map(d => d.k);
       const share = c => cats.filter(x => x === c).length / (cats.length || 1);
-      const Tx = stats(arr.map(d => d.tmax)), Tn = stats(arr.map(d => d.tmin));
+      const Tx = stats(arr.map(d => d.tmax), wt(arr)), Tn = stats(arr.map(d => d.tmin), wt(arr));
       let k2;
       if (share('thunder') >= 0.3) k2 = 'thunder';
       else if (pp >= 50) k2 = share('snow') + share('sleet') >= 0.4 ? (share('sleet') > share('snow') ? 'sleet' : 'snow') : share('showers') > share('rain') ? 'showers' : 'rain';
@@ -417,6 +452,23 @@
   }
 
   // ---------- Ereignisse & Warnungen ----------
+  // Morgens zwischen 4 und 9 Uhr zugefrorene Scheiben? Glas kühlt bei klarem Himmel bis etwa 4 Grad unter die Luft ab;
+  // Reif gibt es, wenn es dabei unter 0 Grad und unter den Taupunkt fällt.
+  function scrape(cons) {
+    for (const h of cons.hourly.slice(0, 22)) {
+      const l = localHour(h.ts, cons.offset);
+      if (l < 4 || l > 9 || !h.T || !h.RH) continue;
+      const T = h.T.mean, g = Math.log(Math.max(1, h.RH.mean) / 100) + 17.62 * T / (243.12 + T), dew = 243.12 * g / (17.62 - g);
+      const glass = T - 4 * (1 - (h.C ? h.C.mean : 100) / 100);
+      if (glass <= -0.5 && glass <= dew) return { ts: h.ts, T, date: dayKey(h.ts, cons.offset) };
+    }
+    return null;
+  }
+  // Glätte: Niederschlag und höchstens 1 Grad in derselben Stunde; null, wenn es für den Tag keine Stundenwerte gibt
+  function icyHour(cons, date) {
+    const H = cons.hourly.filter(h => dayKey(h.ts, cons.offset) === date);
+    return H.length < 6 ? null : H.some(h => h.T && h.T.mean <= 1 && h.pp >= 50);
+  }
   const WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
   const WDL = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
   function dayName(dateStr, todayStr, long) {
@@ -499,14 +551,32 @@
         title: '🌨️ Schnee ' + dn + ' – ' + where,
         body: Dn + ' ca. ' + fmt(d.S.mean) + ' cm Neuschnee laut Modellschnitt (' + agree(s => (s.s || 0) >= 1) + ').',
       });
-      if (d.Tn && d.Tn.mean <= 1 && d.pp >= 50 && !(d.S && d.S.mean >= 1)) ev.push({
+      if (d.Tn && d.Tn.mean <= 1 && d.pp >= 50 && !(d.S && d.S.mean >= 1) && icyHour(cons, d.date) !== false) ev.push({
         key: loc.id + '|ice|' + d.date, level: 'warn', source: 'Modelle',
         title: '🧊 Glättegefahr ' + dn + ' – ' + where,
         body: 'Niederschlag bei Temperaturen um ' + fmt(d.Tn.mean) + ' °C (' + d.pp + ' % der Quellen mit Niederschlag).',
       });
     }
 
-    if (settings.rainSoon && cons.hourly.length > 3) {
+    const sc = settings.scrape !== false && scrape(cons);
+    if (sc) ev.push({
+      key: loc.id + '|scrape|' + sc.date, level: 'info', source: 'Modelle',
+      title: '🚗 ' + (sc.date === today ? 'Heute' : 'Morgen') + ' früh Scheiben kratzen – ' + where,
+      body: 'Bei etwa ' + fmt(sc.T) + ' °C und wenig Wolken frieren Autoscheiben zu.',
+    });
+
+    // Regen in Kürze: in Deutschland nach Radar, sonst nach den Modellen
+    const nc = nowcast(data, nowTs);
+    if (settings.rainSoon && nc) {
+      if (nc.state === 'soon' && nc.inMin <= 60 && nc.mm >= 0.2) {
+        const hh = new Date((nc.ts + data.offset) * 1000).toISOString().slice(11, 16);
+        ev.push({
+          key: loc.id + '|soon|' + Math.floor(nc.ts / 7200), level: 'info', source: 'Radar',
+          title: '☔ Regen ab ca. ' + hh + ' Uhr – ' + where,
+          body: 'Laut DWD-Radar ' + (nc.open ? 'mindestens ' : 'rund ') + nc.forMin + ' Minuten lang, zusammen etwa ' + fmt(nc.mm, 1) + ' mm.',
+        });
+      }
+    } else if (settings.rainSoon && cons.hourly.length > 3) {
       const h = cons.hourly;
       const dryNow = h[0].pp < 40;
       const next = h.slice(1, 4).find(x => x.pp >= 60);
@@ -582,7 +652,7 @@
   }
 
   root.WK = {
-    SOURCES, OM_MODELS, DEFAULT_SETTINGS, LABEL, DATA_VERSION, fetchAll, fetchPoint, consensus, events, iconFor, dayName, dayKey,
+    SOURCES, OM_MODELS, DEFAULT_SETTINGS, LABEL, DATA_VERSION, fetchAll, fetchPoint, consensus, nowcast, events, iconFor, dayName, dayKey,
     fmt, load, save, checkAndNotify, localHour,
   };
 })(typeof self !== 'undefined' ? self : this);

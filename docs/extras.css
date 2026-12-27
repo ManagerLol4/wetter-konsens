@@ -72,6 +72,15 @@
 .ex-spsec .ex-note { font-size: 13.5px; }
 
 /* ---------- Stern (Modelltabellen und Einstellungen) ---------- */
+.sk-lead { margin: 0 0 8px; font-size: 15.5px; }
+.sk-note { margin: 10px 0 0; font-size: 13px; color: var(--muted); line-height: 1.4; }
+.sk-t td { vertical-align: top; }
+.sk-bar { height: 4px; margin-top: 5px; border-radius: 2px; background: var(--rule2); max-width: 150px; }
+.sk-bar i { display: block; height: 100%; border-radius: 2px; background: var(--rain); }
+.sk-sw { margin-top: 8px; cursor: pointer; }
+.ob-own { margin: 4px 0 8px; font-size: 15.5px; font-weight: 600; display: flex; justify-content: space-between; }
+.ob-own span { font-weight: 400; font-size: 13px; color: var(--muted); }
+.stats + .ob-own { margin-top: 14px; }
 .fv-star { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; margin: -5px 1px -5px -7px; color: var(--muted); }
 .fv-star svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
 .fv-star[aria-pressed="true"] { color: var(--sun); }

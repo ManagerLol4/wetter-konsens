@@ -16,6 +16,12 @@
 .wt-more { display: block; width: 100%; padding: 12px; margin-top: 4px; border-top: 1px solid var(--rule2); color: var(--rain); font-size: 15px; font-weight: 500; }
 .wt-gw { border-top: 1px solid var(--rule2); }
 .wt-gw:first-child { border-top: 0; }
+.wt-gr { display: flex; align-items: center; }
+.wt-star { flex: none; width: 40px; height: 44px; margin-left: -11px; display: grid; place-items: center; color: var(--muted); }
+.wt-star svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.wt-star[aria-pressed="true"] { color: var(--sun); }
+.wt-star[aria-pressed="true"] svg { fill: var(--sun); }
+.wt-fc { stroke-dasharray: 2 4; }
 .wt-g { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; width: 100%; text-align: left; padding: 11px 0; }
 .wt-gn { display: block; font-size: 15.5px; line-height: 1.3; min-width: 0; }
 .wt-gn b { font-weight: 600; }

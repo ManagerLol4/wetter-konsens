@@ -3,6 +3,7 @@
 # Zugang: Zeile wetter_konsens_github in /config/secrets.yaml. Danach Home Assistant neu starten.
 shell_command:
   wetter_konsens_pegel: python3 /config/wetter_konsens/wk_pegel.py
+  wetter_konsens_pegel_alarm: python3 /config/wetter_konsens/wk_pegel_alarm.py
 
 automation:
   - id: wetter_konsens_pegel
@@ -19,6 +20,25 @@ automation:
       - action: shell_command.wetter_konsens_pegel
         response_variable: lauf
         continue_on_error: true
+      # Alarm für ausgewählte Pegel (alarm.json neben dem Skript). Eigener Schritt, damit er auch kommt, wenn das Hochladen klemmt
+      - action: shell_command.wetter_konsens_pegel_alarm
+        response_variable: alarm
+        continue_on_error: true
+      - repeat:
+          for_each: "{{ (alarm.stdout | from_json(default=[])) if alarm is defined and alarm.returncode == 0 and alarm.stdout else [] }}"
+          sequence:
+            - action: notify.mobile_app_s24_ultra
+              continue_on_error: true
+              data:
+                title: "{{ repeat.item.titel }}"
+                message: "{{ repeat.item.text }}"
+                data:
+                  tag: "{{ repeat.item.tag }}"
+                  group: wetter-konsens
+                  channel: "{{ 'Hochwasser' if repeat.item.wichtig else 'Wetterhinweise' }}"
+                  importance: "{{ 'high' if repeat.item.wichtig else 'default' }}"
+                  priority: high
+                  clickAction: "{{ repeat.item.link }}"
       - if: "{{ lauf is defined and lauf.returncode == 0 }}"
         then:
           - action: persistent_notification.dismiss

@@ -5,12 +5,13 @@ und die Länderportale keinen Abruf direkt aus der App zulassen.
 Ablage: /config/wetter_konsens/wk_pegel.py, daneben merkt sich das Skript den Verlauf.
 Ziel: Zweig „pegel-daten“ im App-Repo, immer genau ein Commit (keine wachsende Historie):
   pegel.json            aktuelle Werte, Kennwerte, Trend, Gewässerart (bach/fluss), Stand je Land
+  vorhersage.json       Wasserstandsvorhersage (bisher Rheinland-Pfalz), alle 3 Std. neu
   verlauf-<land>.json   stündlicher Verlauf der letzten 7 Tage (NRW und Rheinland-Pfalz sofort, sonst ab dem ersten Lauf)
 Jedes Land ist eine eigene Quelle: Fällt eine aus, laufen die anderen weiter.
 Zugang: Zeile  wetter_konsens_github: "<Token>"  in /config/secrets.yaml (fein abgestuftes Token, nur dieses Repo, Contents: Read and write).
 Test am PC ohne Hochladen:  py homeassistant/wk_pegel.py --lokal   (schreibt nach docs/data/)
 """
-import base64, html, json, math, os, re, sys, time, urllib.error, urllib.request
+import base64, html, json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -209,7 +210,28 @@ def bb(lhp):
             yield {"no": f["pkz"], "n": html.unescape(f.get("name", "")), "w": html.unescape(f.get("gewaesser", "")), "v": num(f.get("wert")), "ts": local(*d.groups(), *z.groups()), "la": la, "lo": lo}
 
 
-SOURCES = {"nw": nw, "rp": rp, "he": he, "bw": bw, "by": by, "ni": ni, "sh": sh, "sn": sn, "th": th, "st": st, "bb": bb}
+# Pegel des Wupperverbands, die im Landesnetz fehlen: Kürzel → Name, Gewässer, Lage, Einzugsgebiet (km²)
+WUPPER = {"SETA": ("Ablauf Eschbachtalsperre", "Eschbach", 51.1590, 7.2340, 5.85), "SLUH": ("Luhnshammer", "Eschbach", 51.1498, 7.1568, 28.33)}
+
+
+def wv(lhp):
+    base = "https://hochwasserportal.wupperverband.de/"
+    for no, (n, w, la, lo, km2) in WUPPER.items():
+        try:
+            j = get(base + "?ajax=MapData&id=%s-P&stationGroupId=null" % no)["Wasserstand"]
+        except Exception as e:
+            print("Wupperverband %s: %s" % (no, e), file=sys.stderr)
+            continue
+        pts = [(t, v) for t, v in j["data"] if v is not None]
+        if not pts:
+            continue
+        # Warnwerte des Verbands, z. B. Hochwasserwarnung 130, Hochwasseralarm 170
+        warn = sorted((pos(v), k) for k, v in (j.get("warnings") or {}).items() if pos(v))[:3]
+        yield {"no": no, "n": n, "w": w, "v": pts[-1][1], "ts": pts[-1][0], "la": la, "lo": lo, "km2": km2, "pts": pts,
+               "inf": [v for v, _ in warn], "il": [k for _, k in warn], "link": base + "Pegel/" + urllib.parse.quote(n) + "/"}
+
+
+SOURCES = {"nw": nw, "rp": rp, "he": he, "bw": bw, "by": by, "ni": ni, "sh": sh, "sn": sn, "th": th, "st": st, "bb": bb, "wv": wv}
 
 
 # ---------- Zusammenführen ----------
@@ -307,7 +329,7 @@ def collect():
         fill(a, s.get("pts") or [])
         fill(a, [(s["ts"], s["v"])])
         o = {"id": s["id"], "n": s["n"], "w": s["w"], "k": kind(s, size), "la": s["la"], "lo": s["lo"], "v": s["v"], "ts": int(s["ts"] * 1000)}
-        o.update({k: s[k] for k in ("l", "mnw", "mw", "mhw", "km2", "inf") if s.get(k)})
+        o.update({k: s[k] for k in ("l", "mnw", "mw", "mhw", "km2", "inf", "il", "link") if s.get(k)})
         if s.get("tide"):
             o["tide"] = 1  # Ebbe und Flut: Trend sagt nichts aus
         else:
@@ -318,10 +340,41 @@ def collect():
                 o["d"], o["dh"] = s["v"] - a[old], i - old
         out.append(o)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    files = {"pegel.json": {"updated": now, "missing": sorted(errors), "s": out}}
+    files = {"pegel.json": {"updated": now, "missing": sorted(errors), "s": out}, "vorhersage.json": forecasts(stations)}
     for k in SOURCES:
         files["verlauf-%s.json" % k] = {"end": end, "s": {i: a for i, a in hist.items() if i.startswith(k + "-")}}
     return files, errors
+
+
+# ---------- Vorhersage ----------
+def forecasts(stations):
+    """Rheinland-Pfalz: mittlere Vorhersage (p50) je Pegel. {t: Abrufzeit, s: {id: {at: Stand, p: [[Zeit in ms, cm], …]}}}"""
+    path = os.path.join(OUT, "vorhersage.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        old = {"t": 0, "s": {}}
+    if START - old["t"] < 3 * H or time.time() > SEED_UNTIL:
+        return old
+    try:
+        api = "https://www.hochwasser.rlp.de/api/v1/"
+        have = {s["id"] for s in stations}
+        want = [no for no, m in get(api + "config")["measurementsite"].items() if m.get("hasPrediction") and "rp-" + no in have]
+    except Exception as e:
+        print("Vorhersage: %s" % e, file=sys.stderr)
+        return old
+
+    def one(no):
+        try:
+            p = get(api + "measurement-site/" + no, 8)["W"]["predictions"]
+            return "rp-" + no, {"at": int(epoch(p["time"]) * 1000), "p": [[int(epoch(x["x"]) * 1000), rnd(x["y"])] for x in p["p50"] if x.get("y") is not None]}
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(8) as ex:
+        s = dict(x for x in ex.map(one, want) if x and x[1]["p"])
+    return {"t": int(START), "s": s} if s else old
 
 
 # ---------- Veröffentlichen ----------

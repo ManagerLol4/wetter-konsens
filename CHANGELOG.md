@@ -11,6 +11,22 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v41 – 27.12.2026 – ManagerLol4 (mit Claude)
+- **Pegel merken**: Stern antippen, dann steht der Pegel immer oben, auch wenn er weiter weg ist.
+- **Neu: Eschbach** (Ablauf Eschbachtalsperre und Luhnshammer) vom Wupperverband, mit dessen Warnwerten.
+- **Wasserstandsvorhersage** im Verlauf (gepunktet): Rhein, Elbe, Donau, Oder u. a. (PEGELONLINE) und Rheinland-Pfalz. NRW bietet keine an.
+- **Regen auf die Minute**: Der Satz oben nutzt in Deutschland das DWD-Radar („In etwa 20 Minuten Regen, rund 40 Minuten lang“).
+  Auch der Hinweis „Regen in Kürze“ richtet sich danach.
+- **Neuer Hinweis „Scheiben kratzen“** am Vorabend. Glätte wird nur noch gemeldet, wenn es in derselben Stunde nass und kalt ist.
+- **Modellvergleich → „Welches Modell trifft am besten?“**: Fehler der letzten 30 Tage an der nächsten DWD-Station. Schalter
+  „Bessere Modelle stärker zählen“ (aus, bis man ihn einschaltet) gewichtet die Temperatur im Durchschnitt.
+- **Eigene Wetterstation** von Weather Underground unter „Gemessen“ (Einstellungen → Wetterstation in der Nähe). Kennung und Schlüssel bleiben auf dem Gerät.
+- Technik: neu `docs/skill.js` (Open-Meteo Previous Runs gegen Bright Sky, ein Abruf je Ort und Tag), `docs/core.js` (`fetchRadar`, `nowcast`,
+  `scrape`, `icyHour`, `stats` mit Gewichten `data.w`), `docs/obs.js` (`loadPws`), `docs/pegel.js` (`favs`, `forecast`), `docs/water.js`.
+  `homeassistant/`: `wk_pegel.py` (Quelle `wv`, `vorhersage.json`), neu `wk_pegel_alarm.py` (Push für ausgewählte Pegel; Auswahl nur in HA in `alarm.json`),
+  `wetter_konsens.yaml` (Regenradar, Kratzen, Glätte).
+- Ablauf: `pages.yml` holt die ICON-EU-Bilder in einem eigenen Auftrag mit Zwischenspeicher. Änderungen an der App sind dadurch schneller online.
+
 ## v40 – 25.12.2026 – ManagerLol4 (mit Claude)
 - **Wasserstände in cm an Bächen und Flüssen** in elf Bundesländern (rund 1800 Pegel, davon gut 350 an Bächen): Nordrhein-Westfalen,
   Rheinland-Pfalz (mit Saarland), Hessen, Baden-Württemberg, Bayern, Niedersachsen, Schleswig-Holstein, Sachsen, Thüringen, Sachsen-Anhalt,

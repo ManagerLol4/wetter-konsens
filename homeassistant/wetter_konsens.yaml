@@ -30,6 +30,58 @@ rest:
         json_attributes:
           - alerts
 
+  # Regenradar des DWD mit Vorhersage für 2 Stunden in 5-Minuten-Schritten (über Bright Sky), Umkreis etwa 1 km um Zuhause.
+  # Liefert nur fertige Zahlen (keine Radarbilder in der Datenbank). Einheit im Radar: 0,01 mm in 5 Min.
+  - resource_template: >-
+      https://api.brightsky.dev/radar?lat={{ state_attr('zone.home','latitude') }}&lon={{ state_attr('zone.home','longitude') }}&distance=2000&format=plain&date={{ (utcnow() - timedelta(minutes=5)).strftime('%Y-%m-%dT%H:%M:00Z') }}
+    scan_interval: 300
+    timeout: 30
+    sensor:
+      # Text "Beginn|Dauer|mm": Beginn in Minuten (0 = regnet schon, -1 = trocken), Dauer in Minuten, Summe in mm
+      - name: "Wetter-Konsens Regenradar"
+        unique_id: wetter_konsens_regenradar
+        icon: mdi:weather-rainy
+        value_template: >
+          {% set ns = namespace(v=[]) %}
+          {% set x = value_json.latlon_position.x | round(0) | int %}{% set y = value_json.latlon_position.y | round(0) | int %}
+          {% for f in value_json.radar if as_timestamp(f.timestamp) > as_timestamp(utcnow()) - 300 %}
+            {% set s = namespace(a=0, n=0) %}
+            {% for r in f.precipitation_5[[y - 1, 0] | max : y + 2] %}{% for p in r[[x - 1, 0] | max : x + 2] %}{% set s.a = s.a + p %}{% set s.n = s.n + 1 %}{% endfor %}{% endfor %}
+            {% set ns.v = ns.v + [(s.a / s.n) if s.n else 0] %}
+          {% endfor %}
+          {% set o = namespace(b=-1, e=-1, mm=0) %}
+          {% for w in ns.v %}
+            {% if o.b < 0 and w >= 2 and (loop.last or loop.nextitem >= 2) %}{% set o.b = loop.index0 %}{% endif %}
+            {% if o.b >= 0 and w >= 2 and (o.e < 0 or loop.index0 - o.e <= 3) %}{% set o.e = loop.index0 %}{% set o.mm = o.mm + w / 100 %}{% endif %}
+          {% endfor %}
+          {{ (o.b * 5) if o.b >= 0 else -1 }}|{{ ((o.e - o.b + 1) * 5) if o.b >= 0 else 0 }}|{{ o.mm | round(1) }}
+
+  # Stundenwerte aus drei Modellen für Eiskratzen und Glätte am nächsten Morgen (nur das Ergebnis wird gespeichert)
+  - resource_template: >-
+      https://api.open-meteo.com/v1/forecast?latitude={{ state_attr('zone.home','latitude') }}&longitude={{ state_attr('zone.home','longitude') }}&hourly=temperature_2m,dew_point_2m,cloud_cover,precipitation&models=icon_seamless,ecmwf_ifs025,meteofrance_seamless&forecast_days=2&timezone=auto
+    scan_interval: 3600
+    timeout: 30
+    sensor:
+      # Text "Kratzen|Glätte|Tiefstwert": Zahl der Modelle (von 3), die morgen zwischen 4 und 9 Uhr damit rechnen
+      - name: "Wetter-Konsens Morgen früh"
+        unique_id: wetter_konsens_morgen_frueh
+        icon: mdi:snowflake-alert
+        value_template: >
+          {% set h = value_json.hourly %}{% set o = namespace(k=0, g=0, t=[]) %}
+          {% for m in ['icon_seamless', 'ecmwf_ifs025', 'meteofrance_seamless'] %}
+            {% set T = h['temperature_2m_' ~ m] %}{% set D = h['dew_point_2m_' ~ m] %}{% set C = h['cloud_cover_' ~ m] %}{% set P = h['precipitation_' ~ m] %}
+            {% set n = namespace(k=false, g=false) %}
+            {% for i in range(28, 34) if T[i] is number %}
+              {% set o.t = o.t + [T[i]] %}
+              {# Scheiben kühlen bei klarem Himmel bis etwa 4 Grad unter die Luft ab; Reif braucht dazu genug Feuchte #}
+              {% set s = T[i] - 4 * (1 - (C[i] if C[i] is number else 100) / 100) %}
+              {% if s <= -0.5 and D[i] is number and s <= D[i] %}{% set n.k = true %}{% endif %}
+              {% if T[i] <= 1 and ((P[i - 2:i + 1] | select('number') | list | sum) >= 0.2) %}{% set n.g = true %}{% endif %}
+            {% endfor %}
+            {% if n.k %}{% set o.k = o.k + 1 %}{% endif %}{% if n.g %}{% set o.g = o.g + 1 %}{% endif %}
+          {% endfor %}
+          {{ o.k }}|{{ o.g }}|{{ (o.t | min | round(0) | int) if o.t else '' }}
+
 input_text:
   wetter_konsens_gemeldet:
     name: "Wetter-Konsens bereits gemeldete Warnungen"
@@ -86,7 +138,7 @@ template:
 automation:
   - id: wetter_konsens_abendvorschau
     alias: "Wetter-Konsens: Vorschau auf morgen"
-    description: "Meldet um 18:30, wenn die Modelle für morgen Frost, Sturm, Starkregen, Gewitter, Schnee oder Hitze erwarten. Holt verpasste Meldungen nach einem Neustart nach."
+    description: "Meldet um 18:30, wenn die Modelle für morgen Frost, zugefrorene Scheiben, Glätte, Sturm, Starkregen, Gewitter, Schnee oder Hitze erwarten. Holt verpasste Meldungen nach einem Neustart nach."
     mode: single
     triggers:
       - trigger: time
@@ -119,6 +171,9 @@ automation:
         {% set a = states[s].attributes if states[s] else {} %}
         {% set m = [] %}
         {% if a.tiefstwert is number and a.tiefstwert <= frost %}{% set m = m + ['❄️ Frost: ' ~ a.tiefstwert ~ ' °C'] %}{% endif %}
+        {% set f = states('sensor.wetter_konsens_morgen_fruh').split('|') %}
+        {% if f | count == 3 and f[0] | int(0) >= 2 %}{% set m = m + ['🚗 Scheiben frieren zu, morgen früh Zeit zum Kratzen einplanen'] %}{% endif %}
+        {% if f | count == 3 and f[1] | int(0) >= 2 %}{% set m = m + ['🧊 Glätte möglich morgen früh'] %}{% endif %}
         {% if a.hoechstwert is number and a.hoechstwert >= hitze %}{% set m = m + ['🔥 Hitze: ' ~ a.hoechstwert ~ ' °C'] %}{% endif %}
         {% if a.boeen_kmh is number and a.boeen_kmh >= boeen %}{% set m = m + ['💨 Böen bis ' ~ a.boeen_kmh ~ ' km/h'] %}{% endif %}
         {% if a.regen_mm is number and a.regen_mm >= starkregen %}{% set m = m + ['🌧️ Starkregen: ' ~ a.regen_mm ~ ' mm'] %}{% endif %}
@@ -134,6 +189,41 @@ automation:
           data:
             tag: wetter-konsens-morgen
             group: wetter-konsens
+
+  - id: wetter_konsens_regen_gleich
+    alias: "Wetter-Konsens: Regen in Kürze"
+    description: "Meldet tagsüber, wenn es laut DWD-Radar in 5 bis 35 Minuten zu regnen beginnt. Höchstens alle 2 Stunden, bei Nieselregen gar nicht."
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.wetter_konsens_regenradar
+      - trigger: time_pattern
+        minutes: "/5"
+    variables:
+      r: "{{ states('sensor.wetter_konsens_regenradar').split('|') }}"
+    conditions:
+      - condition: time
+        after: "07:00:00"
+        before: "22:00:00"
+      - condition: template
+        value_template: "{{ r | count == 3 and 5 <= r[0] | int(-1) <= 35 and r[2] | float(0) >= 0.2 }}"
+      # keine alten Radardaten melden
+      - condition: template
+        value_template: "{{ now() - states.sensor.wetter_konsens_regenradar.last_reported < timedelta(minutes=11) }}"
+      - condition: template
+        value_template: "{{ this.attributes.last_triggered is none or now() - this.attributes.last_triggered > timedelta(hours=2) }}"
+    actions:
+      - action: notify.mobile_app_s24_ultra
+        data:
+          title: "☔ Regen in etwa {{ r[0] }} Minuten"
+          message: >-
+            {% set rest = 120 - r[0] | int %}{% if r[1] | int >= rest - 10 %}Hält länger als {{ (rest // 10) * 10 }} Minuten an{% else %}Dauert rund {{ r[1] }} Minuten{% endif %}, zusammen etwa {{ r[2] | replace('.', ',') }} mm.
+          data:
+            tag: wetter-konsens-regen
+            group: wetter-konsens
+            channel: Wetterhinweise
+            priority: high
+            ttl: 0
 
   - id: wetter_konsens_dwd
     alias: "Wetter-Konsens: DWD-Warnungen"

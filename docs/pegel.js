@@ -22,7 +22,7 @@
   const PORTAL = { nw: ['Nordrhein-Westfalen', 'https://www.hochwasserportal.nrw'], rp: ['Rheinland-Pfalz', 'https://www.hochwasser.rlp.de'], he: ['Hessen (HLNUG)', 'https://www.hlnug.de/static/pegel/wiskiweb3/webpublic/'],
     bw: ['Baden-Württemberg (HVZ)', 'https://www.hvz.baden-wuerttemberg.de'], by: ['Bayern (HND)', 'https://www.hnd.bayern.de'], ni: ['Niedersachsen (NLWKN)', 'https://www.pegelonline.nlwkn.niedersachsen.de'],
     sh: ['Schleswig-Holstein', 'https://hsi-sh.de'], sn: ['Sachsen (LfULG)', 'https://www.umwelt.sachsen.de/umwelt/infosysteme/hwims/portal/web/wasserstand-uebersicht'], th: ['Thüringen (HNZ)', 'https://hnz.thueringen.de/hw-portal/'],
-    st: ['Sachsen-Anhalt (LHW)', 'https://hvz.lsaurl.de'], bb: ['Brandenburg (LfU)', 'https://pegelportal.brandenburg.de'] };
+    st: ['Sachsen-Anhalt (LHW)', 'https://hvz.lsaurl.de'], bb: ['Brandenburg (LfU)', 'https://pegelportal.brandenburg.de'], wv: ['Wupperverband', 'https://hochwasserportal.wupperverband.de'] };
   // am PC (localhost) die Dateien aus docs/data/, falls dort welche liegen (wk_pegel.py --lokal)
   const SRC = 'https://raw.githubusercontent.com/ManagerLol4/wetter-konsens/pegel-daten/';
   // Abruf mit Zeitlimit (auch für den Inhalt): eine hängende Quelle darf den Rest nicht aufhalten
@@ -55,7 +55,16 @@
     return s.mhw || s.mnw || s.inf ? 'normal' : 'unknown';
   }
   // nur frische Datei verwenden; fehlt sie, gibt es eben nur die Hochwasserlage
-  const levels = async () => { const j = await json('pegel.json'); return Date.now() - Date.parse(j.updated) > 6 * 36e5 ? [] : j.s.map(s => ({ ...s, st: state(s) })); };
+  const levels = async () => { const j = await json('pegel.json'); return Date.now() - Date.parse(j.updated) > 6 * 36e5 ? [] : j.s.map(s => { const st = state(s), i = /^info/.test(st) ? +st.slice(4) : 0; return { ...s, st, stt: i && s.il ? s.il[i - 1] : '' }; }); };
+
+  // gemerkte Pegel (Stern): stehen immer oben, auch wenn sie weiter weg sind
+  const FAV = 'wk-pegel-fav';
+  let favs = [];
+  try { const f = JSON.parse(localStorage.getItem(FAV)); if (Array.isArray(f)) favs = f.filter(x => typeof x === 'string'); } catch (e) { /* nichts gemerkt */ }
+  function toggleFav(id) {
+    favs = favs.includes(id) ? favs.filter(x => x !== id) : favs.concat(id);
+    try { localStorage.setItem(FAV, JSON.stringify(favs)); } catch (e) { /* gilt dann nur bis zum Schließen */ }
+  }
 
   // „…bach“, Gräben usw. sind Bäche, dazu die Gewässer in NRW mit weniger als 100 km² Einzugsgebiet (Stand LANUK 12/2026)
   const SMALL_NRW = new Set(['Anger', 'Brucht', 'Düssel', 'Elbsche', 'Exter', 'Heder', 'Henne', 'Hoppecke', 'Hundem', 'Ibbenbürener Aa', 'Ilse',
@@ -102,5 +111,8 @@
     return a.map((v, i) => [(j.end - a.length + 1 + i) * 36e5, v]).filter(p => p[1] != null);
   }
 
-  window.WKPegel = { KINDS, ONE, has: k => on.has(k), kinds: () => [...on], toggle, levels, land, warm, history, PORTAL };
+  // Vorhersage eines Landespegels (Rheinland-Pfalz): { at: Stand, p: [[Zeit, cm], …] } oder null
+  const forecast = async id => id.startsWith('rp-') ? ((await json('vorhersage.json')).s || {})[id] || null : null;
+
+  window.WKPegel = { KINDS, ONE, has: k => on.has(k), kinds: () => [...on], toggle, levels, land, warm, history, forecast, PORTAL, favs: () => favs, isFav: id => favs.includes(id), toggleFav };
 })();

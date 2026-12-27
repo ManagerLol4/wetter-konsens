@@ -246,8 +246,8 @@
       fold('dry', 'Trockene Zeiten', null, extra('dryHtml', cons)) +
       fold('obs', 'Gemessen', null, obsHtml(loc, cons)) +
       fold('sun', 'Sonne und Mond', 'Auf- und Untergang, Tageslänge, Mond', extra('sunHtml', cons, { ...loc, name: locName(loc) })) +
-      (has('models') ? fold('models', 'Modellvergleich', 'Lieblingsmodelle, alle Modelle, Quellen',
-        extra('favHtml', cons, WK.SOURCES, S.settings.favorites || []) + extra('spaghettiHtml', cons, WK.SOURCES, S.settings.favorites || []) + sourcesHtml(data)) : '');
+      (has('models') ? fold('models', 'Modellvergleich', 'Trefferquote, Lieblingsmodelle, alle Modelle, Quellen',
+        skillHtml(loc) + extra('favHtml', cons, WK.SOURCES, S.settings.favorites || []) + extra('spaghettiHtml', cons, WK.SOURCES, S.settings.favorites || []) + sourcesHtml(data)) : '');
     v.innerHTML = '<div class="wx">' + heroHtml(loc, data, cons) + '<div class="wrap">' + warnStrip(evs) + hoursHtml(cons) + daysHtml(cons) +
       (more ? '<div class="folds"><h2 class="folds-h">Mehr zum Wetter</h2>' + more + '</div>' : '') +
       '</div></div><div class="foot">Daten von <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0), <a href="https://api.met.no" target="_blank" rel="noopener">MET Norway</a> und dem DWD über <a href="https://brightsky.dev" target="_blank" rel="noopener">Bright Sky</a></div>';
@@ -261,6 +261,24 @@
     return '<details class="fold" data-fold="' + id + '"' + (open ? ' open' : '') + '><summary><b>' + esc(title) + '</b>' + (hint ? '<span>' + esc(hint) + '</span>' : '') + '</summary><div class="fold-b">' + html + '</div></details>';
   }
 
+  // Modell-Rangliste (skill.js): erst abrufen, wenn der Abschnitt offen ist oder die Gewichtung läuft
+  function skillHtml(loc) {
+    if (!window.WKSkill) return '';
+    const open = !!(S.settings.open || {}).models;
+    if (!open && !S.settings.weighted) return '<!-- zu -->';
+    const s = WKSkill.get({ ...loc }, () => { applyWeights(); if (S.view === 'weather' && S.active === loc.id) keepScroll(renderWeather); });
+    return WKSkill.html(s, srcLabel, !!S.settings.weighted);
+  }
+  // Gewichte aus der Rangliste in die geladenen Wetterdaten übernehmen (oder herausnehmen)
+  function applyWeights() {
+    for (const l of S.locs) {
+      const d = S.data[l.id]; if (!d) continue;
+      const s = S.settings.weighted && window.WKSkill ? WKSkill.get({ ...l }, () => { if (S.settings.weighted) applyWeights(); if (S.active === l.id && S.view === 'weather') keepScroll(renderWeather); }) : null;
+      const w = (s && s.w) || null;
+      if (d.w !== w) { d.w = w; consMemo.delete(d); WK.save('data_' + l.id, d).catch(() => {}); }
+    }
+  }
+
   // Gemessene Werte (DWD-Station, private Stationen): nachladen und dann die Seite neu zeichnen
   const obsBusy = {};
   function obsHtml(loc, cons) {
@@ -268,7 +286,7 @@
     const o = S.obs[loc.id];
     if ((!o || Date.now() - o.at > 10 * 6e4) && !obsBusy[loc.id]) {
       obsBusy[loc.id] = true;
-      WKObs.load(loc).then(r => {
+      WKObs.load(loc, { id: S.settings.pwsId, key: S.settings.pwsKey }).then(r => {
         S.obs[loc.id] = r;
         if (S.view === 'weather' && S.active === loc.id) keepScroll(renderWeather);
       }).finally(() => { obsBusy[loc.id] = false; });
@@ -288,7 +306,7 @@
       '<div class="hero-side">' + WK.iconFor(h.k, h.night) + '<div class="cond">' + WK.LABEL[h.k] + '</div>' +
       (today ? '<div class="hl">Heute ' + fmt(today.Tn.mean) + '° bis ' + fmt(today.Tx.mean) + '°</div>' : '') + '</div></div>' +
       '<p class="hero-line">' + esc(line) + '</p>' +
-      '<div class="hero-meta"><b>' + h.n + ' Quellen</b> sagen gerade ' + fmt(h.T.min) + '° bis ' + fmt(h.T.max) + '°, ' + (age < 1 ? 'eben aktualisiert' : 'Stand vor ' + age + ' Min.') + '</div>' +
+      '<div class="hero-meta"><b>' + h.n + ' Quellen</b> sagen gerade ' + fmt(h.T.min) + '° bis ' + fmt(h.T.max) + '°, ' + (data.w ? 'nach Trefferquote gewichtet, ' : '') + (age < 1 ? 'eben aktualisiert' : 'Stand vor ' + age + ' Min.') + '</div>' +
       (window.WKObs && S.obs[loc.id] ? WKObs.heroLine(S.obs[loc.id]) : '') +
       plumeHtml(cons) + '</div>';
   }
@@ -296,6 +314,14 @@
   // Regen-Satz für den Kopf; simple = ohne Modell-Prozente (Leicht lesbar)
   function rainLine(cons, data, simple) {
     const h = cons.now, nextRain = cons.hourly.slice(1, 12).find(x => x.pp >= 50);
+    // die nächsten 2 Stunden weiß das Radar genauer als die Modelle (nur Deutschland)
+    const nc = WK.nowcast(data), snow = h.k === 'snow', min5 = m => Math.max(5, m);
+    if (nc && nc.state === 'rain') return (snow ? 'Es schneit gerade' : 'Es regnet gerade') + (nc.open ? ', auch in den nächsten ' + nc.until + ' Minuten.' : ', trocken in etwa ' + min5(nc.inMin + nc.forMin) + ' Minuten.');
+    if (nc && nc.state === 'soon') return 'In etwa ' + min5(nc.inMin) + ' Minuten ' + (snow ? 'Schnee' : 'Regen') + (nc.open ? ', der länger anhält.' : ', rund ' + nc.forMin + ' Minuten lang.');
+    if (nc) {
+      const later = cons.hourly.slice(1, 12).find(x => x.pp >= 50 && x.ts > Date.now() / 1000 + nc.until * 60 - 1800);
+      return later ? 'Gerade trocken, Regen ab etwa ' + hh(later.ts, data.offset) + ' Uhr' + (simple ? '.' : ', ' + later.pp + ' % der Modelle sind sich einig.') : 'Die nächsten 12 Stunden bleibt es trocken.';
+    }
     if (h.pp >= 50) {
       const dry = cons.hourly.slice(1, 24).find(x => x.pp < 30);
       return 'Es regnet gerade' + (dry ? ', trocken ab etwa ' + hh(dry.ts, data.offset) + ' Uhr.' : '.');
@@ -655,6 +681,7 @@
       return a.length ? 'An: ' + a.join(', ') : 'nichts ausgewählt';
     }
     if (id === 'set_limits') return 'Frost ' + String(st.frost).replace('-', '−') + ' °C, Hitze ' + st.heat + ' °C, Sturm ' + st.gust + ' km/h, Regen ' + st.rainDay + ' mm';
+    if (id === 'set_pws') return st.pwsId && st.pwsKey ? 'Station ' + st.pwsId : st.pwsId ? 'Schlüssel fehlt noch' : 'keine eingerichtet';
     if (id === 'set_map') return st.mapEuOnly ? 'Prognose nur aus ICON-EU' : 'Prognose aus 6 Modellen';
     if (id === 'set_src') { const off = new Set(st.disabled || []); return WK.SOURCES.filter(s => !off.has(s.id)).length + ' von ' + WK.SOURCES.length + ' eingeschaltet'; }
     return '';
@@ -679,7 +706,8 @@
     p += sw('dwd', st.dwd, 'Amtliche DWD-Warnungen', 'für Orte in Deutschland');
     p += sw('nina', st.nina, 'NINA-Warnungen', 'Bevölkerungsschutz: MoWaS, KATWARN, BIWAPP, Hochwasser, Polizei');
     if (md !== 'big') p += '<div class="row"><label for="s_dwdMin">DWD ab Stufe</label><select id="s_dwdMin" data-set="dwdMin">' + DWD_MIN.map(o => '<option value="' + o[0] + '"' + (st.dwdMin === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div>';
-    p += sw('rainSoon', st.rainSoon, 'Regen in Kürze', 'wenn die Modelle in 1–3 Std. Regen erwarten');
+    p += sw('rainSoon', st.rainSoon, 'Regen in Kürze', 'in Deutschland nach Regenradar, sonst nach den Modellen');
+    p += sw('scrape', st.scrape !== false, 'Scheiben kratzen', 'wenn Autoscheiben über Nacht zufrieren dürften');
     p += sw('snow', st.snow, 'Schnee') + '</div>';
     // Rentnermodus: es gibt nur diesen einen Abschnitt, daher offen lassen
     h += md === 'big' ? '<h2 class="grp">Benachrichtigungen</h2>' + p : setFold('set_push', 'Benachrichtigungen', p);
@@ -695,6 +723,9 @@
     h += setFold('set_map', 'Karte', '<div class="set">' + sw('mapEuOnly', st.mapEuOnly, 'Prognose nur aus ICON-EU', 'Regenradar ab ca. +2 Std.: einheitliche, kräftige Flächen. Aus = Abstufung und Blässe nach Einigkeit der 6 Modelle') + '</div>');
     h += setFold('set_src', 'Wetterquellen', '<p class="grp-note">Gilt für die Wetter-Ansicht deiner Orte. Die Karte nutzt immer dieselben 6 Modelle.' + (has('models') ? ' Mit dem Stern merkst du dir Lieblingsmodelle, die Wetterseite vergleicht sie dann mit dem Durchschnitt.' : '') + '</p><div class="set" style="margin-top:8px">' +
       WK.SOURCES.map(s => sw('src_' + s.id, !(st.disabled || []).includes(s.id), esc(s.name), esc(s.org)).replace('<label class="switch">', favBtn(s.id) + '<label class="switch">')).join('') + '</div>');
+    h += setFold('set_pws', 'Wetterstation in der Nähe', '<p class="grp-note">Zeigt unter „Gemessen“ die Werte einer Station von Weather Underground. Dafür brauchst du die Kennung der Station und einen Schlüssel (API key) von wunderground.com. Beides bleibt auf diesem Gerät.</p><div class="set">' +
+      '<div class="row"><label for="s_pwsId">Kennung der Station<span class="sub">steht auf der Seite der Station, z. B. IBERLIN123</span></label><input class="txt" type="text" id="s_pwsId" data-set="pwsId" value="' + esc(st.pwsId) + '" autocapitalize="characters" autocomplete="off" spellcheck="false"></div>' +
+      '<div class="row"><label for="s_pwsKey">Schlüssel</label><input class="txt" type="password" id="s_pwsKey" data-set="pwsKey" value="' + esc(st.pwsKey) + '" autocomplete="off"></div></div>');
     // Kachelmannwetter: nur Links (öffnen die Seiten im Browser), keine Daten in der App
     const link = (url, label, sub) => '<a class="row" href="' + url + '" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><label style="cursor:pointer">' + label + '<span class="sub">' + sub + '</span></label><span class="muted" aria-hidden="true">↗</span></a>';
     h += setFold('set_km', 'Kachelmannwetter', '<div class="set">' + link('https://kachelmannwetter.com/de', 'Kachelmannwetter', 'Startseite') +
@@ -735,7 +766,14 @@
       if (!!(S.settings.open || {})[f] === e.target.open) return;
       S.settings.open = { ...(S.settings.open || {}), [f]: e.target.open };
       WK.save('settings', S.settings);
+      if (f === 'models' && e.target.open) keepScroll(renderWeather); // Rangliste jetzt laden
     }, true);
+    $('#view-weather').addEventListener('change', e => {
+      if (!e.target.matches('[data-weighted]')) return;
+      S.settings.weighted = e.target.checked; WK.save('settings', S.settings);
+      applyWeights(); keepScroll(renderWeather);
+      const b = document.querySelector('[data-weighted]'); if (b) b.focus({ preventScroll: true });
+    });
     $('#view-alerts').onclick = e => {
       const b = e.target.closest('[data-show]');
       if (b) { setHidden(b.dataset.show, null); renderAlerts(); }
@@ -826,6 +864,7 @@
       } else if (k.startsWith('feat_')) S.settings.feat = { ...(S.settings.feat || {}), [k.slice(5)]: e.target.checked };
       else if (e.target.type === 'checkbox') S.settings[k] = e.target.checked;
       else if (e.target.type === 'number') S.settings[k] = parseFloat(e.target.value);
+      else if (k === 'pwsId' || k === 'pwsKey') { S.settings[k] = e.target.value.trim(); if (k === 'pwsId') S.settings[k] = S.settings[k].toUpperCase(); S.obs = {}; }
       else S.settings[k] = e.target.value;
       await WK.save('settings', S.settings);
       document.querySelectorAll('#view-settings .fold[data-fold]').forEach(f => { const t = setHint(f.dataset.fold), s = f.querySelector('summary span'); if (t && s) s.textContent = t; });

@@ -26,11 +26,26 @@
   };
   const cache = new Map();
 
-  async function load(loc) {
-    const key = loc.lat.toFixed(3) + ',' + loc.lon.toFixed(3), c = cache.get(key);
+  // Eigene Station bei Weather Underground: Kennung und Schlüssel trägt man in den Einstellungen ein, sie bleiben auf dem Gerät.
+  // Nur für Orte im Umkreis von 25 km
+  async function loadPws(loc, pws) {
+    if (!pws || !pws.id || !pws.key) return null;
+    const r = await fetch('https://api.weather.com/v2/pws/observations/current?format=json&units=m&numericPrecision=decimal&stationId=' + encodeURIComponent(pws.id) + '&apiKey=' + encodeURIComponent(pws.key));
+    if (r.status === 204) return { err: 'Die Station sendet gerade keine Werte.' };
+    if (!r.ok) return { err: r.status === 401 || r.status === 403 ? 'Der Schlüssel für die Station wird nicht angenommen.' : 'Station nicht erreichbar (Fehler ' + r.status + ').' };
+    const o = ((await r.json()).observations || [])[0], m = o && o.metric;
+    if (!m || m.temp == null) return { err: 'Die Station sendet gerade keine Werte.' };
+    const d = km(loc, o), ts = o.epoch * 1000;
+    if (d > 25) return null;
+    if (Date.now() - ts > 90 * 6e4) return { err: 'Die Station hat seit über 90 Minuten nichts gesendet.' };
+    return { name: o.neighborhood || o.stationID, d, ts, t: m.temp, h: o.humidity, dew: m.dewpt, w: m.windSpeed, g: m.windGust, wd: o.winddir, rate: m.precipRate, sum: m.precipTotal };
+  }
+
+  async function load(loc, pws) {
+    const key = loc.lat.toFixed(3) + ',' + loc.lon.toFixed(3) + (pws ? pws.id + pws.key : ''), c = cache.get(key);
     if (c && Date.now() - c.at < 10 * 6e4) return c;
-    const [dwd, priv] = await Promise.all([loadDwd(loc).catch(() => null), loadPriv(loc).catch(() => null)]);
-    const o = { at: Date.now(), dwd, priv };
+    const [dwd, priv, own] = await Promise.all([loadDwd(loc).catch(() => null), loadPriv(loc).catch(() => null), loadPws(loc, pws).catch(() => ({ err: 'Station nicht erreichbar.' }))]);
+    const o = { at: Date.now(), dwd, priv, own };
     cache.set(key, o);
     return o;
   }
@@ -57,6 +72,7 @@
   function heroLine(o) {
     if (!o) return '';
     const p = [];
+    if (o.own && !o.own.err) p.push('<b>' + f1(o.own.t) + '°</b> an der Station ' + esc(o.own.name));
     if (o.dwd) p.push('<b>' + f1(o.dwd.w.temperature) + '°</b> an der DWD-Station ' + esc(o.dwd.name) + (o.dwd.dist != null ? ' (' + Math.round(o.dwd.dist) + ' km)' : ''));
     if (o.priv && o.priv.n >= 3) p.push('<b>' + f1(o.priv.t) + '°</b> bei ' + o.priv.n + ' privaten Stationen im Umkreis von ' + o.priv.r + ' km');
     return p.length ? '<div class="hero-meta ob-line">Gemessen: ' + p.join(', ') + '</div>' : '';
@@ -64,9 +80,16 @@
 
   // Abschnitt „Gemessen“ mit Vergleich zur Vorhersage
   function html(o, cons) {
-    if (!o || (!o.dwd && !(o.priv && o.priv.n))) return '';
+    if (!o || (!o.dwd && !(o.priv && o.priv.n) && !o.own)) return '';
     const stat = (k, v, s) => '<div class="stat"><div class="k">' + k + '</div><div class="v">' + v + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') + '</div>';
-    let st = '';
+    let st = '', own = '';
+    const s = o.own;
+    if (s && s.err) own = '<p class="ob-cmp">Eigene Station: ' + esc(s.err) + '</p>';
+    else if (s) own = '<h3 class="ob-own">Station ' + esc(s.name) + '<span>' + age(s.ts) + '</span></h3><div class="stats">' +
+      stat('Temperatur', f1(s.t) + '°', s.d < 1 ? 'unter 1 km entfernt' : Math.round(s.d) + ' km entfernt') +
+      stat('Luftfeuchte', s.h != null ? Math.round(s.h) + ' %' : '–', s.dew != null ? 'Taupunkt ' + f1(s.dew) + '°' : '') +
+      stat('Wind', s.w != null ? Math.round(s.w) + ' km/h' : '–', [s.w ? 'aus ' + dirName(s.wd) : '', s.g != null ? 'Böen ' + Math.round(s.g) + ' km/h' : ''].filter(Boolean).join(', ')) +
+      stat('Regen heute', s.sum != null ? f1(s.sum) + ' mm' : '–', s.rate ? 'gerade ' + f1(s.rate) + ' mm/h' : 'gerade trocken') + '</div><h3 class="ob-own">Weitere Messungen</h3>';
     const w = o.dwd && o.dwd.w;
     if (w) {
       st += stat('Temperatur', f1(w.temperature) + '°', 'DWD-Station ' + esc(o.dwd.name) + (o.dwd.dist != null ? ', ' + Math.round(o.dwd.dist) + ' km entfernt' : ''));
@@ -82,7 +105,7 @@
     if (pv && pv.n) st += stat('Private Stationen', f1(pv.t) + '°', 'Mittel (Median) aus ' + pv.n + (pv.n === 1 ? ' Station' : ' Stationen') + ' im Umkreis von ' + pv.r + ' km' + (pv.n > 2 ? ', ' + f1(pv.tmin) + '° bis ' + f1(pv.tmax) + '°' : '') + (pv.h != null ? ', Feuchte ' + Math.round(pv.h) + ' %' : ''));
     // Vergleich gemessen ↔ Modelle für jetzt
     let cmp = '';
-    const meas = w ? w.temperature : pv && pv.n >= 3 ? pv.t : null;
+    const meas = s && !s.err ? s.t : w ? w.temperature : pv && pv.n >= 3 ? pv.t : null;
     if (cons && cons.now && meas != null) {
       const fc = cons.now.T.mean, dlt = Math.round((fc - meas) * 10) / 10;
       cmp = Math.abs(dlt) < 0.5 ? 'Die Modelle treffen die gemessene Temperatur gerade gut (' + f1(fc) + '° vorhergesagt).'
@@ -90,8 +113,8 @@
       cmp = '<p class="ob-cmp">' + cmp + '</p>';
     }
     const when = w ? 'DWD ' + age(o.dwd.ts) : pv && pv.updated ? age(Date.parse(pv.updated)) : '';
-    return '<section class="sec ob-sec"><div class="sec-h"><h2>Gemessen</h2><span>' + when + '</span></div>' + cmp + '<div class="stats">' + st + '</div>' +
-      '<p class="ob-src">Quellen: Deutscher Wetterdienst über Bright Sky; private Stationen von <a href="https://sensor.community" target="_blank" rel="noopener">Sensor.Community</a> (ODbL), offensichtliche Ausreißer herausgefiltert.</p></section>';
+    return '<section class="sec ob-sec"><div class="sec-h"><h2>Gemessen</h2><span>' + when + '</span></div>' + cmp + own + '<div class="stats">' + st + '</div>' +
+      '<p class="ob-src">Quellen: Deutscher Wetterdienst über Bright Sky; private Stationen von <a href="https://sensor.community" target="_blank" rel="noopener">Sensor.Community</a> (ODbL), offensichtliche Ausreißer herausgefiltert' + (s && !s.err ? '; Station ' + esc(s.name) + ' über Weather Underground' : '') + '.</p></section>';
   }
 
   window.WKObs = { load, heroLine, html, sensors };

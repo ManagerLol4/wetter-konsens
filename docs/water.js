@@ -7,6 +7,8 @@
   const PO = 'https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations';
   const cache = new Map();   // Ort → { t, p: Promise<data> }
   const series = new Map();  // Pegel-uuid → { t, status, pts, mnw, mhw, mw }
+  let wvP = null;            // Bundespegel mit Vorhersage (rund 40, z. B. am Rhein); steht nicht in der Pegelliste
+  const withWv = () => wvP || (wvP = getJson(PO + '.json?timeseries=WV').then(l => new Set(l.map(s => s.uuid))).catch(() => { wvP = null; return new Set(); }));
   const open = new Set();    // aufgeklappte Pegel
   const STEP = 8;
   let limit = STEP;          // so viele Pegel zeigt die Liste
@@ -35,6 +37,7 @@
   const dDE = s => { const d = new Date(s); return isNaN(d) ? '' : d.toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric', year: 'numeric' }); };
   const dShort = iso => { const p = iso.split('-'); return +p[2] + '.' + +p[1] + '.'; };
   const isoDay = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4l2.65 5.4 5.95.86-4.3 4.2 1.02 5.92L12 17l-5.32 2.78L7.7 13.86l-4.3-4.2 5.95-.86z"/></svg>';
   const SPIN = '<svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3 M19.5 4.5v4.2h-4.2"/></svg>';
 
   // ---------- Laden ----------
@@ -72,13 +75,16 @@
     const L = await WKPegel.land(wsv);
     return { updated: L.updated, list: L.s.map(s => ({
       uuid: s.v == null ? s.id : 'land-' + s.id, land: s.v == null ? null : s.id.slice(0, 2), k: s.k, txt: s.txt, link: s.link, name: s.n, water: s.w, lat: s.la, lon: s.lo, dist: km(loc.lat, loc.lon, s.la, s.lo),
-      W: { v: s.v, ts: s.ts, state: s.st, unit: 'cm' }, Q: null, trend: s.d != null ? { d: s.d, h: s.dh } : null, inf: s.inf,
-    })).filter(s => s.dist <= 30) };
+      W: { v: s.v, ts: s.ts, state: s.st, unit: 'cm' }, Q: null, trend: s.d != null ? { d: s.d, h: s.dh } : null, inf: s.inf, il: s.il, stt: s.stt,
+    })).filter(s => s.dist <= 30 || WKPegel.isFav(s.uuid)) };
   }
   async function loadWsv(loc) {
     const q = r => PO + '.json?latitude=' + loc.lat.toFixed(4) + '&longitude=' + loc.lon.toFixed(4) + '&radius=' + r + '&includeTimeseries=true&includeCurrentMeasurement=true';
     let radius = 30, st = await getJson(q(30));
     if (!st.length) { radius = 80; st = await getJson(q(80)); }
+    // gemerkte Pegel außerhalb des Umkreises dazuholen
+    const fav = id => !!window.WKPegel && WKPegel.isFav(id), far = (window.WKPegel ? WKPegel.favs() : []).filter(id => /^[0-9a-f-]{36}$/.test(id) && !st.some(s => s.uuid === id));
+    if (far.length) st = st.concat(await getJson(PO + '.json?ids=' + far.join(',') + '&includeTimeseries=true&includeCurrentMeasurement=true').catch(() => []));
     const all = st.filter(s => s.latitude != null).map(s => ({ w: tc(s.water && s.water.longname), la: s.latitude, lo: s.longitude }));
     const list = st.filter(s => s.latitude != null && (s.timeseries || []).some(t => t.shortname === 'W'))
       .map(s => {
@@ -91,7 +97,8 @@
           Q: qc && qc.value != null ? { v: qc.value, unit: qq.unit || 'm³/s' } : null,
         };
       })
-      .sort((a, b) => a.dist - b.dist).slice(0, 6);
+      .sort((a, b) => fav(b.uuid) - fav(a.uuid) || a.dist - b.dist);
+    list.splice(Math.max(6, list.filter(s => fav(s.uuid)).length + 3));
     // Trend der letzten 24 Std. – jede Station darf einzeln fehlen
     const tr = await Promise.allSettled(list.map(s => getJson(PO + '/' + s.uuid + '/W/measurements.json?start=P1D')));
     tr.forEach((r, i) => {
@@ -149,17 +156,19 @@
     series.set(uuid, e);
     if (uuid.startsWith('land-')) {
       const id = uuid.slice(5);
-      Promise.all([WKPegel.history(id), WKPegel.levels()]).then(([pts, all]) => {
+      Promise.all([WKPegel.history(id), WKPegel.levels(), WKPegel.forecast(id).catch(() => null)]).then(([pts, all, fc]) => {
         const s = all.find(x => x.id === id) || {};
-        Object.assign(e, { status: 'ok', hourly: true, pts, mnw: s.mnw, mhw: s.mhw, mw: s.mw });
+        Object.assign(e, { status: 'ok', hourly: true, pts, mnw: s.mnw, mhw: s.mhw, mw: s.mw, fc: fc && fc.p, fcAt: fc && fc.at });
       }).catch(() => { e.status = 'err'; e.t = Date.now() - TTL + 60e3; }).then(() => { if (rerenderFn) rerenderFn(); });
       return;
     }
-    Promise.allSettled([getJson(PO + '/' + uuid + '/W/measurements.json?start=P7D'), getJson(PO + '/' + uuid + '/W.json?includeCharacteristicValues=true')]).then(([m, cv]) => {
+    Promise.allSettled([getJson(PO + '/' + uuid + '/W/measurements.json?start=P7D'), getJson(PO + '/' + uuid + '/W.json?includeCharacteristicValues=true'),
+      withWv().then(l => l.has(uuid) ? getJson(PO + '/' + uuid + '/WV/measurements.json') : [])]).then(([m, cv, wv]) => {
       if (m.status !== 'fulfilled' || !m.value.length) { e.status = 'err'; e.t = Date.now() - TTL + 60e3; }
       else {
         e.status = 'ok';
         e.pts = m.value.filter(p => p.value != null).map(p => [Date.parse(p.timestamp), p.value]);
+        if (wv.status === 'fulfilled' && wv.value.length) { e.fc = wv.value.filter(p => p.value != null).map(p => [Date.parse(p.timestamp), p.value]); e.fcAt = Date.parse(wv.value[0].initialized); }
         const vals = cv.status === 'fulfilled' ? cv.value.characteristicValues || [] : [];
         const g = k => { const x = vals.find(v => v.shortname === k); return x && x.value != null ? x.value : null; };
         e.mnw = g('MNW'); e.mhw = g('MHW'); e.mw = g('MW');
@@ -182,7 +191,7 @@
 
   const RETRY = '<button class="wt-more" data-wt-retry>Noch einmal versuchen</button>';
   function gaugesHtml(g) {
-    const head = '<section class="sec wt"><div class="sec-h"><h2>Pegel in der Nähe</h2><span>antippen für Verlauf</span></div>';
+    const head = '<section class="sec wt"><div class="sec-h"><h2>Pegel in der Nähe</h2><span>antippen für Verlauf, Stern zum Merken</span></div>';
     const lands = window.WKPegel && g && g.list ? Object.keys(WKPegel.PORTAL).filter(k => g.list.some(s => s.land === k)) : [];
     const note = '<p class="wt-note">Bundeswasserstraßen: PEGELONLINE (WSV). Bäche und Flüsse: Datenquelle <a href="https://www.hochwasserzentralen.de" target="_blank" rel="noopener">www.hochwasserzentralen.de</a>' + (g && g.updated ? ', Stand ' + new Date(g.updated).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '') + '. ' + (lands.length ? 'Wasserstände: ' + lands.map(k => '<a href="' + WKPegel.PORTAL[k][1] + '" target="_blank" rel="noopener">' + esc(WKPegel.PORTAL[k][0]) + '</a>').join(', ') + '. Ohne Zentimeterangabe gibt es' : 'Dort gibt es') + ' nur die Hochwasserlage, den Messwert zeigt der Link beim Land. Ungeprüfte Rohdaten.</p>';
     if (!g || !g.ok) return head + '<p class="wt-msg">Pegeldaten gerade nicht erreichbar.</p>' + RETRY + '</section>';
@@ -190,10 +199,11 @@
     const chips = P ? '<div class="wt-chips" role="group" aria-label="Gewässerarten">' + P.KINDS.map(([k, l]) =>
       '<button data-wt-k="' + k + '" aria-pressed="' + P.has(k) + '"' + (P.has(k) ? ' class="on"' : '') + '>' + l + ' <small>' + cnt(k) + '</small></button>').join('') + '</div>' : '';
     const miss = (g.wsvOk ? '' : '<p class="wt-msg">Bundeswasserstraßen gerade nicht erreichbar.</p>') + (g.landOk ? '' : '<p class="wt-msg">Bäche und Flüsse gerade nicht erreichbar.</p>') + (g.wsvOk && g.landOk ? '' : RETRY);
-    const hits = g.list.filter(s => !P || P.has(s.k));
+    const isFav = s => !!P && P.isFav(s.uuid);
+    const hits = g.list.filter(s => !P || P.has(s.k) || isFav(s)).sort((a, b) => isFav(b) - isFav(a) || a.dist - b.dist), max = limit + hits.filter(isFav).length;
     if (!hits.length) return head + chips + miss + '<p class="wt-msg">' + (P && !P.kinds().length ? 'Wähle oben mindestens eine Gewässerart aus.' : 'Für diese Auswahl gibt es in der Nähe keinen Pegel.') + '</p>' + note + '</section>';
-    const rows = hits.slice(0, limit).map(s => {
-      const st = s.W.state === 'lhp' ? [s.txt, 'high'] : s.W.v == null && s.txt ? [s.txt, 'norm'] : STATE[s.W.state], isOpen = open.has(s.uuid);
+    const rows = hits.slice(0, max).map(s => {
+      const st = s.stt ? [s.stt, 'high'] : s.W.state === 'lhp' ? [s.txt, 'high'] : s.W.v == null && s.txt ? [s.txt, 'norm'] : STATE[s.W.state], isOpen = open.has(s.uuid);
       const age = s.W.ts ? (Date.now() - Date.parse(s.W.ts)) / 36e5 : null;
       let trend = '';
       if (s.trend) {
@@ -203,19 +213,19 @@
       const sub = [kmTxt(s.dist) + ' entfernt'];
       if (s.Q) sub.push('Abfluss ' + big(s.Q.v) + '\u00a0' + s.Q.unit);
       if (age != null && age > 3) sub.push('Stand ' + new Date(s.W.ts).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' Uhr');
-      return '<div class="wt-gw' + (isOpen ? ' open' : '') + '"><button class="wt-g" data-wt-st="' + esc(s.uuid) + '" aria-expanded="' + isOpen + '">' +
+      return '<div class="wt-gw' + (isOpen ? ' open' : '') + '"><div class="wt-gr">' + (P ? '<button class="wt-star" data-wt-fav="' + esc(s.uuid) + '" aria-pressed="' + isFav(s) + '" aria-label="' + esc(s.water + ' ' + s.name) + (isFav(s) ? ' nicht mehr merken' : ' merken') + '">' + STAR + '</button>' : '') + '<button class="wt-g" data-wt-st="' + esc(s.uuid) + '" aria-expanded="' + isOpen + '">' +
         '<span class="wt-gn"><b>' + esc(s.water) + '</b> ' + esc(s.name) + '<small>' + esc(sub.join(', ')) + '</small></span>' +
         '<span class="wt-gv">' + (s.W.v == null && s.txt ? '' : '<span class="wt-w">' + (s.W.v != null ? fmt(s.W.v) : '–') + '<small> ' + esc(s.W.unit) + '</small></span>') +
         (trend ? '<small class="wt-tr' + (s.trend.d >= 3 ? ' up' : s.trend.d <= -3 ? ' dn' : '') + '">' + esc(trend) + '</small>' : '') +
-        (st ? '<small class="wt-st ' + st[1] + '">' + esc(st[0]) + '</small>' : '') + '</span></button>' +
+        (st ? '<small class="wt-st ' + st[1] + '">' + esc(st[0]) + '</small>' : '') + '</span></button></div>' +
         (isOpen ? '<div class="wt-det">' + seriesHtml(s) + '</div>' : '') + '</div>';
     }).join('');
     return head + chips + miss + (g.radius > 30 && hits.some(s => s.k === 'wsv') ? '<p class="wt-msg">Im Umkreis von 30 km gibt es keine Bundeswasserstraße, dafür wurde bis 80 km gesucht.</p>' : '') +
       '<div class="wt-gl">' + rows + '</div>' +
-      (hits.length > limit ? '<button class="wt-more" data-wt-more>Weitere anzeigen (' + (hits.length - limit) + ')</button>' : '') + note + '</section>';
+      (hits.length > max ? '<button class="wt-more" data-wt-more>Weitere anzeigen (' + (hits.length - max) + ')</button>' : '') + note + '</section>';
   }
 
-  const landLink = s => s.land && s.link ? '<p class="wt-cap"><a href="' + esc(s.link) + '" target="_blank" rel="noopener">Pegel beim Land ansehen ↗</a></p>' : '';
+  const landLink = s => s.land && s.link ? '<p class="wt-cap"><a href="' + esc(s.link) + '" target="_blank" rel="noopener">Pegel beim Betreiber ansehen ↗</a></p>' : '';
   function seriesHtml(s) {
     if (s.W.v == null && s.txt) return '<p class="wt-cap">Einstufung des Landes: ' + esc(s.txt) + (s.W.ts ? ', gemessen ' + new Date(s.W.ts).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + ' Uhr' : '') + '.' +
       (s.link ? ' <a href="' + esc(s.link) + '" target="_blank" rel="noopener">Wasserstand und Verlauf beim Land ansehen ↗</a>' : '') + '</p>';
@@ -225,20 +235,23 @@
     const P = e.pts.filter((p, i) => e.hourly || i % 4 === 0 || i === e.pts.length - 1); // stündlich reicht
     if (P.length < 3) return '<p class="wt-msg">' + (e.hourly ? 'Der Verlauf wird gerade erst aufgezeichnet und füllt sich in den nächsten Stunden.' : 'Zu wenige Messwerte für einen Verlauf.') + '</p>' + landLink(s);
     const W = 360, top = 14, ch = 110, Hh = top + ch + 20;
-    const t1 = Date.now(), t0 = t1 - 7 * 864e5;
-    let lo = Math.min(...P.map(p => p[1])), hi = Math.max(...P.map(p => p[1]));
+    const t1 = Date.now(), t0 = t1 - 7 * 864e5, end = P[P.length - 1];
+    // Vorhersage ab dem letzten Messwert, höchstens 3 Tage
+    const F = (e.fc || []).filter(p => p[0] > end[0] && p[0] <= t1 + 3 * 864e5), tE = F.length ? Math.max(t1, F[F.length - 1][0]) : t1;
+    const both = P.concat(F);
+    let lo = Math.min(...both.map(p => p[1])), hi = Math.max(...both.map(p => p[1]));
     const span0 = Math.max(hi - lo, 20);
     // MNW/MHW nur einbeziehen, wenn sie das Bild nicht völlig stauchen
     const refs = [['MNW', e.mnw, 'mnw'], ['MHW', e.mhw, 'mhw']].filter(r => r[1] != null);
     const shown = refs.filter(r => r[1] >= lo - span0 * 1.5 && r[1] <= hi + span0 * 1.5);
     shown.forEach(r => { lo = Math.min(lo, r[1]); hi = Math.max(hi, r[1]); });
     const pad = Math.max((hi - lo) * 0.12, 5); lo -= pad; hi += pad;
-    const x = t => ((t - t0) / (t1 - t0) * W).toFixed(1), y = v => (top + (hi - v) / (hi - lo) * ch).toFixed(1);
+    const x = t => ((t - t0) / (tE - t0) * W).toFixed(1), y = v => (top + (hi - v) / (hi - lo) * ch).toFixed(1);
     const path = 'M' + P.map(p => x(Math.max(p[0], t0)) + ' ' + y(p[1])).join('L');
     const area = path + 'L' + x(Math.max(P[P.length - 1][0], t0)) + ' ' + (top + ch) + 'L' + x(Math.max(P[0][0], t0)) + ' ' + (top + ch) + 'Z';
     let ticks = '';
     const d = new Date(t0); d.setHours(0, 0, 0, 0);
-    for (d.setDate(d.getDate() + 1); d.getTime() < t1; d.setDate(d.getDate() + 1)) {
+    for (d.setDate(d.getDate() + 1); d.getTime() < tE; d.setDate(d.getDate() + 1)) {
       const xx = x(d.getTime());
       ticks += '<line class="wt-grid" x1="' + xx + '" x2="' + xx + '" y1="' + top + '" y2="' + (top + ch) + '"/>' +
         (xx < W - 30 ? '<text x="' + (+xx + 3) + '" y="' + (Hh - 4) + '">' + d.toLocaleDateString('de-DE', { weekday: 'short' }).replace('.', '') + '</text>' : '');
@@ -249,16 +262,23 @@
     const vmin = Math.min(...P.map(p => p[1])), vmax = Math.max(...P.map(p => p[1]));
     const svg = '<svg viewBox="0 0 ' + W + ' ' + Hh + '" role="img" aria-label="Wasserstand ' + esc(s.water + ' ' + s.name) + ' in den letzten 7 Tagen, zwischen ' + fmt(vmin) + ' und ' + fmt(vmax) + ' Zentimetern">' +
       '<line class="wt-grid" x1="0" x2="' + W + '" y1="' + (top + ch) + '" y2="' + (top + ch) + '"/>' + ticks + lines +
-      '<path class="wt-area" d="' + area + '"/><path class="wt-line" d="' + path + '"/>' + yl + '</svg>';
+      '<path class="wt-area" d="' + area + '"/><path class="wt-line" d="' + path + '"/>' +
+      (F.length ? '<line class="wt-now" x1="' + x(t1) + '" x2="' + x(t1) + '" y1="' + top + '" y2="' + (top + ch) + '"/><path class="wt-line wt-fc" d="M' + [end].concat(F).map(p => x(p[0]) + ' ' + y(p[1])).join('L') + '"/>' : '') + yl + '</svg>';
     const hidden = refs.filter(r => shown.indexOf(r) < 0);
     const span = (t1 - P[0][0]) / 36e5;
     let cap = (span > 150 ? 'Wasserstand der letzten 7 Tage, ' : 'Wasserstand der letzten ' + (span < 48 ? Math.round(span) + ' Stunden, ' : Math.round(span / 24) + ' Tage, ')) + fmt(vmin) + ' bis ' + fmt(vmax) + ' cm.';
+    if (F.length) {
+      const at = h => F.reduce((a, p) => Math.abs(p[0] - t1 - h * 36e5) < Math.abs(a[0] - t1 - h * 36e5) ? p : a), last = Math.round((F[F.length - 1][0] - t1) / 36e5);
+      cap = 'Vorhersage (gepunktet): in 24 Stunden etwa ' + fmt(at(24)[1]) + ' cm' + (last > 30 ? ', in ' + (last > 47 ? '2 Tagen' : last + ' Stunden') + ' etwa ' + fmt(at(Math.min(48, last))[1]) + ' cm' : '') +
+        (e.fcAt ? ' (Stand ' + new Date(e.fcAt).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + ' Uhr)' : '') + '. ' + cap;
+    }
     const NAME = { MNW: 'mittleres Niedrigwasser (MNW)', MHW: 'mittleres Hochwasser (MHW)' };
     if (shown.length) cap += ' Gestrichelt: ' + shown.map(r => NAME[r[0]]).join(' und ') + '.';
     if (hidden.length) cap += ' ' + hidden.map(r => (r[0] === 'MHW' ? 'Mittleres Hochwasser' : 'Mittleres Niedrigwasser') + ' liegt bei ' + fmt(r[1]) + ' cm').join(', ') + '.';
-    if (!refs.length) cap += ' Für diesen Pegel gibt es keine Kennwerte für Niedrig- und Hochwasser.';
+    if (!refs.length && !s.inf) cap += ' Für diesen Pegel gibt es keine Kennwerte für Niedrig- und Hochwasser.';
     else if (e.mw != null) cap += ' Mittlerer Wasserstand ' + fmt(e.mw) + ' cm.';
-    if (s.inf) cap += ' Informationswerte des Landes: ' + s.inf.map(v => fmt(v)).join(' / ') + ' cm.';
+    if (s.il && s.inf) cap += ' Warnwerte des Betreibers: ' + s.inf.map((v, i) => s.il[i] + ' ab ' + fmt(v) + ' cm').join(', ') + '.';
+    else if (s.inf) cap += ' Informationswerte des Landes: ' + s.inf.map(v => fmt(v)).join(' / ') + ' cm.';
     return '<div class="wt-chart">' + svg + '</div><p class="wt-cap">' + esc(cap) + '</p>' + landLink(s);
   }
 
@@ -343,6 +363,13 @@
     bound.add(rootEl);
     rootEl.addEventListener('click', ev => {
       if (ev.target.closest('[data-wt-retry]')) { cache.clear(); part.clear(); window.dispatchEvent(new Event('wk-env-reload')); return; }
+      const fv = ev.target.closest('[data-wt-fav]');
+      if (fv) { // an anderen Orten neu laden, dort soll der Pegel auch erscheinen
+        const id = fv.getAttribute('data-wt-fav'); WKPegel.toggleFav(id); cache.clear();
+        if (rerenderFn) rerenderFn();
+        const b = rootEl.querySelector('[data-wt-fav="' + id + '"]'); if (b) b.focus({ preventScroll: true });
+        return;
+      }
       const k = ev.target.closest('[data-wt-k]');
       if (k) { WKPegel.toggle(k.getAttribute('data-wt-k')); limit = STEP; if (rerenderFn) rerenderFn(); return; }
       if (ev.target.closest('[data-wt-more]')) { limit += 12; if (rerenderFn) rerenderFn(); return; }

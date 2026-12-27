@@ -13,13 +13,46 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
+  # Der DWD-Kartenserver ist oft minutenlang langsam. Deshalb holt ein eigener Auftrag die ICON-EU-Bilder und legt sie im
+  # Zwischenspeicher ab; das Veröffentlichen nimmt immer den letzten Stand und wartet nie darauf.
+  icon:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    concurrency:
+      group: icon
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/cache/restore@v4
+        with:
+          path: docs/data/icon
+          key: icon-neu
+          restore-keys: icon-
+      - id: holen
+        name: Regen-Vorhersage ICON-EU holen, wenn der letzte Stand älter als 25 Minuten ist
+        run: |
+          alter() { node -e "try{const j=JSON.parse(require('fs').readFileSync('docs/data/icon/index.json'));console.log(Object.keys(j.frames).length>=40?Math.round((Date.now()-Date.parse(j.updated))/6e4):9999)}catch(e){console.log(9999)}"; }
+          if [ "$(alter)" -lt 25 ]; then echo "noch frisch"; exit 0; fi
+          rm -rf docs/data/icon
+          node scripts/icon.mjs
+          # unvollständige Abrufe nicht speichern, dann bleibt der letzte gute Stand
+          if [ "$(alter)" -lt 25 ]; then echo "neu=ja" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.holen.outputs.neu == 'ja'
+        uses: actions/cache/save@v4
+        with:
+          path: docs/data/icon
+          key: icon-${{ github.run_id }}-${{ github.run_attempt }}
+
   deploy:
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -45,7 +78,15 @@ jobs:
         run: node scripts/pollen.mjs
         continue-on-error: true
         timeout-minutes: 3
-      - name: Regen-Vorhersage ICON-EU holen (DWD-Server ist oft langsam)
+      - name: Regen-Vorhersage ICON-EU aus dem Zwischenspeicher nehmen (Auftrag „icon“)
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: docs/data/icon
+          key: icon-neu
+          restore-keys: icon-
+      - name: Regen-Vorhersage ICON-EU direkt holen, falls der Zwischenspeicher leer ist
+        if: hashFiles('docs/data/icon/index.json') == ''
         run: node scripts/icon.mjs
         continue-on-error: true
         timeout-minutes: 6
