@@ -159,6 +159,9 @@
       Promise.all([WKPegel.history(id), WKPegel.levels(), WKPegel.forecast(id).catch(() => null)]).then(([pts, all, fc]) => {
         const s = all.find(x => x.id === id) || {};
         Object.assign(e, { status: 'ok', hourly: true, pts, mnw: s.mnw, mhw: s.mhw, mw: s.mw, fc: fc && fc.p, fcAt: fc && fc.at, est: !!(fc && fc.est), hi: fc && fc.hi });
+        // eigener Ausblick auf 3 Tage, wenn es keine amtliche Vorhersage gibt; kommt nach, sobald der Regen geladen ist
+        const A = window.WKAusblick, S = A && (!fc || fc.est) && pts.length && Date.now() - pts[pts.length - 1][0] < 4 * 36e5 ? A.size(s) : null;
+        if (S) A.rain(s.la, s.lo).then(R => { e.out = A.join(A.brook(S, pts, R), e.est ? e.fc : null, e.hi); if (e.out && rerenderFn) rerenderFn(); }).catch(() => { /* dann ohne Ausblick */ });
       }).catch(() => { e.status = 'err'; e.t = Date.now() - TTL + 60e3; }).then(() => { if (rerenderFn) rerenderFn(); });
       return;
     }
@@ -225,6 +228,9 @@
       (hits.length > max ? '<button class="wt-more" data-wt-more>Weitere anzeigen (' + (hits.length - max) + ')</button>' : '') + note + '</section>';
   }
 
+  // Spanne als Fläche: Spalten a (unten) und b (oben) der Punkte
+  const fan = (O, a, b, x, y, cls) => '<polygon class="' + cls + '" points="' + O.map(p => x(p[0]) + ',' + y(p[a])).join(' ') + ' ' + O.map(p => x(p[0]) + ',' + y(p[b])).reverse().join(' ') + '"/>';
+  const von = (a, b) => fmt(a) === fmt(b) ? 'etwa ' + fmt(a) : fmt(a) + ' bis ' + fmt(b);
   const landLink = s => s.land && s.link ? '<p class="wt-cap"><a href="' + esc(s.link) + '" target="_blank" rel="noopener">Pegel beim Betreiber ansehen ↗</a></p>' : '';
   function seriesHtml(s) {
     if (s.W.v == null && s.txt) return '<p class="wt-cap">Einstufung des Landes: ' + esc(s.txt) + (s.W.ts ? ', gemessen ' + new Date(s.W.ts).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + ' Uhr' : '') + '.' +
@@ -237,8 +243,9 @@
     const W = 360, top = 14, ch = 110, Hh = top + ch + 20;
     const t1 = Date.now(), t0 = t1 - 7 * 864e5, end = P[P.length - 1];
     // Vorhersage ab dem letzten Messwert, höchstens 3 Tage
-    const F = (e.fc || []).filter(p => p[0] > end[0] && p[0] <= t1 + 3 * 864e5), tE = F.length ? Math.max(t1, F[F.length - 1][0]) : t1;
-    const both = P.concat(F);
+    const O = e.out && e.out[0][0] >= end[0] - 36e5 ? e.out : null; // eigener Ausblick mit Spanne
+    const F = (O ? O.map(p => [p[0], p[2]]) : e.fc || []).filter(p => p[0] > end[0] && p[0] <= t1 + 3 * 864e5), tE = F.length ? Math.max(t1, F[F.length - 1][0]) : t1;
+    const both = P.concat(F, O ? O.map(p => [p[0], p[1]]) : [], O ? O.map(p => [p[0], p[4]]) : []);
     let lo = Math.min(...both.map(p => p[1])), hi = Math.max(...both.map(p => p[1]));
     const span0 = Math.max(hi - lo, 20);
     // MNW/MHW nur einbeziehen, wenn sie das Bild nicht völlig stauchen
@@ -262,12 +269,17 @@
     const vmin = Math.min(...P.map(p => p[1])), vmax = Math.max(...P.map(p => p[1]));
     const svg = '<svg viewBox="0 0 ' + W + ' ' + Hh + '" role="img" aria-label="Wasserstand ' + esc(s.water + ' ' + s.name) + ' in den letzten 7 Tagen, zwischen ' + fmt(vmin) + ' und ' + fmt(vmax) + ' Zentimetern">' +
       '<line class="wt-grid" x1="0" x2="' + W + '" y1="' + (top + ch) + '" y2="' + (top + ch) + '"/>' + ticks + lines +
-      '<path class="wt-area" d="' + area + '"/><path class="wt-line" d="' + path + '"/>' +
+      '<path class="wt-area" d="' + area + '"/>' + (O ? fan(O, 1, 4, x, y, 'wt-f1') + fan(O, 1, 3, x, y, 'wt-f2') : '') + '<path class="wt-line" d="' + path + '"/>' +
       (F.length ? '<line class="wt-now" x1="' + x(t1) + '" x2="' + x(t1) + '" y1="' + top + '" y2="' + (top + ch) + '"/><path class="wt-line wt-fc" d="M' + [end].concat(F).map(p => x(p[0]) + ' ' + y(p[1])).join('L') + '"/>' : '') + yl + '</svg>';
     const hidden = refs.filter(r => shown.indexOf(r) < 0);
     const span = (t1 - P[0][0]) / 36e5;
     let cap = (span > 150 ? 'Wasserstand der letzten 7 Tage, ' : 'Wasserstand der letzten ' + (span < 48 ? Math.round(span) + ' Stunden, ' : Math.round(span / 24) + ' Tage, ')) + fmt(vmin) + ' bis ' + fmt(vmax) + ' cm.';
-    if (F.length && e.est) {
+    if (O) {
+      const l = O[O.length - 1], top = O.reduce((a, p) => p[3] > a[3] ? p : a), bad = Math.max(...O.map(p => p[4])), wann = t => t === l[0] ? 'zum Ende hin' : 'am ' + new Date(t).toLocaleDateString('de-DE', { weekday: 'long' }) + ' gegen ' + new Date(t).toLocaleTimeString('de-DE', { hour: 'numeric' });
+      const h24 = O.reduce((a, p) => Math.abs(p[0] - O[0][0] - 864e5) < Math.abs(a[0] - O[0][0] - 864e5) ? p : a);
+      cap = 'Geschätzter Ausblick: in 24 Stunden ' + von(h24[1], h24[3]) + ' cm, in 3 Tagen ' + von(l[1], l[3]) + ' cm. ' + (top[3] >= end[1] + 5 ? 'Am höchsten könnte es ' + wann(top[0]) + ' werden, ungünstig bis ' + fmt(bad) + ' cm. ' : 'Ein deutlicher Anstieg ist nicht zu erwarten. ') +
+        'Dunkle Fläche: hier landet der Stand meistens, helle Fläche: ungünstiger Fall. Gerechnet aus Verlauf und Regenvorhersage, keine amtliche Vorhersage; plötzlicher Starkregen kann mehr bringen. ' + cap;
+    } else if (F.length && e.est) {
       const k = e.fc.length - F.length, top = F.reduce((a, p) => p[1] > a[1] ? p : a), max = Math.max(...(e.hi || []).slice(k), top[1]), uhr = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
       cap = 'Eigene grobe Schätzung bis ' + uhr(F[F.length - 1][0]) + ' Uhr (gepunktet): ' + (top[1] >= end[1] + 3 ? 'steigt auf etwa ' + fmt(top[1]) + ' cm gegen ' + uhr(top[0]) + ' Uhr, möglich sind bis ' + fmt(max) + ' cm' : 'kein deutlicher Anstieg erwartet') + '. Berechnet aus Pegelverlauf und Regen, keine amtliche Vorhersage. ' + cap;
     } else if (F.length) {
@@ -347,13 +359,17 @@
   }
 
   // ---------- Verlauf einer Talsperre ----------
-  const DAY = 864e5, RANGE = [[92, '3 Monate'], [365, '1 Jahr'], [0, 'Alles']];
+  const DAY = 864e5, RANGE = [[30, 'Ausblick'], [92, '3 Monate'], [365, '1 Jahr'], [0, 'Alles']];
   let damRange = 365;
-  function loadDam(id) {
+  const damPos = new Map();
+  function loadDam(id, r) {
     const k = 'dam-' + id, c = series.get(k);
     if (!window.WKPegel || (c && c.status !== 'err' && Date.now() - c.t < TTL)) return;
     const e = { t: Date.now(), status: 'loading' }; series.set(k, e);
-    WKPegel.damHistory(id).then(p => { e.pts = p; e.status = 'ok'; }).catch(() => { e.status = 'err'; }).then(() => { if (rerenderFn) rerenderFn(); });
+    WKPegel.damHistory(id).then(p => {
+      e.pts = p; e.status = 'ok';
+      if (window.WKAusblick && r && p.length > 44 && !WKAusblick.konstant(id)) WKAusblick.rain(r.lat, r.lon).then(R => { e.rain = R; if (rerenderFn) rerenderFn(); }).catch(() => { /* dann ohne Ausblick */ });
+    }).catch(() => { e.status = 'err'; }).then(() => { if (rerenderFn) rerenderFn(); });
   }
   function damHtml(r, pc) {
     const link = r.source_url && /^https?:\/\//.test(r.source_url) ? '<p class="wt-cap"><a href="' + esc(r.source_url) + '" target="_blank" rel="noopener">Talsperre beim Betreiber ansehen ↗</a></p>' : '';
@@ -364,27 +380,36 @@
     if (pc != null) all.push([cur, pc]); // der aktuelle Wert von oben
     const date = (d, y) => new Date(d * DAY).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: y ? 'numeric' : undefined, timeZone: 'UTC' });
     if (all.length < 3) return '<p class="wt-msg">Für diese Talsperre wird der Verlauf erst seit Ende Dezember 2026 aufgezeichnet. Die Kurve füllt sich jeden Tag um einen Wert.</p>' + link;
-    const old = now - all[0][0], range = damRange && old > damRange ? damRange : 0, tabs = old > 92 ? '<div class="wt-tabs" role="group" aria-label="Zeitraum">' + RANGE.filter(x => !x[0] || old > x[0]).map(x => '<button data-wt-range="' + x[0] + '" aria-pressed="' + (x[0] === range) + '">' + x[1] + '</button>').join('') + '</div>' : '';
-    const t0 = range ? now - range : all[0][0], P = all.filter(p => p[0] >= t0), W = 360, top = 14, ch = 120, Hh = top + ch + 20, hi = Math.max(100, ...P.map(p => p[1]));
-    const x = d => ((d - t0) / (now - t0) * W).toFixed(1), y = v => (top + (hi - v) / hi * ch).toFixed(1);
+    const old = now - all[0][0], O = e.rain && now - cur < 3 ? WKAusblick.dam(r.id, all, e.rain) : null;
+    const range = damRange && old > damRange ? (damRange === 30 && !O ? 92 : damRange) : 0, zoom = range === 30, tE = O ? O[O.length - 1][0] : now, tabs = old > 92 ? '<div class="wt-tabs" role="group" aria-label="Zeitraum">' + RANGE.filter(x => x[0] === 30 ? O : !x[0] || old > x[0]).map(x => '<button data-wt-range="' + x[0] + '" aria-pressed="' + (x[0] === range) + '">' + x[1] + '</button>').join('') + '</div>' : '';
+    const t0 = range ? now - range : all[0][0], P = all.filter(p => p[0] >= t0), W = 360, top = 14, ch = 120, Hh = top + ch + 20;
+    // beim Ausblick die Höhe auf den Bereich der Werte strecken, sonst 0 bis 100 %
+    const ys = P.map(p => p[1]).concat(zoom ? O.flatMap(p => [p[1], p[3]]) : []), mid = (Math.max(...ys) + Math.min(...ys)) / 2, half = Math.max(5, (Math.max(...ys) - Math.min(...ys)) * 0.6);
+    const hi = zoom ? mid + half : Math.max(100, ...ys), lo0 = zoom ? Math.max(0, mid - half) : 0;
+    const x = d => ((d - t0) / (tE - t0) * W).toFixed(1), y = v => (top + (hi - v) / (hi - lo0) * ch).toFixed(1);
     // Lücken über 10 Tage nicht überbrücken
     const parts = L => { const o = []; let last = -99; for (const p of L) { if (p[0] - last > 10) o.push([]); o[o.length - 1].push(p); last = p[0]; } return o.filter(q => q.length > 1); };
     const line = q => 'M' + q.map(p => x(p[0]) + ' ' + y(p[1])).join('L');
     let g = '', tx = '';
-    for (const v of [0, 50, 100]) { g += '<line class="wt-grid" x1="0" x2="' + W + '" y1="' + y(v) + '" y2="' + y(v) + '"/>'; tx += (v ? '<text x="2" y="' + (+y(v) + 11) + '">' + v + ' %</text>' : ''); }
-    const span = now - t0, a = new Date(t0 * DAY), step = span > 800 ? 12 : span > 200 ? 3 : 1;
-    if (span < 45) for (let d = now - 7 * Math.floor(span / 7); d <= now; d += 7) { if (d > t0 && x(d) < W - 20) g += '<text x="' + x(d) + '" y="' + (Hh - 4) + '" text-anchor="middle">' + new Date(d * DAY).toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric', timeZone: 'UTC' }) + '</text>'; }
+    const st = hi - lo0 > 45 ? 20 : hi - lo0 > 22 ? 10 : 5, grid = zoom ? Array.from({ length: 21 }, (_, i) => i * st).filter(v => v > lo0 && v <= Math.min(hi, 105)) : [0, 50, 100];
+    for (const v of grid) { g += '<line class="wt-grid" x1="0" x2="' + W + '" y1="' + y(v) + '" y2="' + y(v) + '"/>'; tx += (v ? '<text x="2" y="' + (+y(v) + 11) + '">' + v + ' %</text>' : ''); }
+    const span = tE - t0, a = new Date(t0 * DAY), step = span > 800 ? 12 : span > 200 ? 3 : 1;
+    if (span < 75) for (let d = now - 7 * Math.floor((now - t0) / 7); d <= tE; d += 7) { if (d > t0 && x(d) > 12 && x(d) < W - 12 && (span < 45 || (d - now) % 14 === 0)) g += '<text x="' + x(d) + '" y="' + (Hh - 4) + '" text-anchor="middle">' + (d === now ? 'heute' : new Date(d * DAY).toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric', timeZone: 'UTC' })) + '</text>'; }
     else for (let m = step === 12 ? 12 : Math.floor(a.getUTCMonth() / step) * step + step; ; m += step) {
-      const t = Date.UTC(a.getUTCFullYear(), m, 1), d = t / DAY; if (d >= now) break;
+      const t = Date.UTC(a.getUTCFullYear(), m, 1), d = t / DAY; if (d >= tE) break;
       g += '<line class="wt-grid" x1="' + x(d) + '" x2="' + x(d) + '" y1="' + top + '" y2="' + (top + ch) + '"/>' + (x(d) < W - 30 ? '<text x="' + (+x(d) + 3) + '" y="' + (Hh - 4) + '">' + new Date(t).toLocaleDateString('de-DE', step === 12 ? { year: 'numeric', timeZone: 'UTC' } : { month: 'short', timeZone: 'UTC' }) + '</text>' : '');
     }
-    const prev = range ? parts(all.map(p => [p[0] + 365, p[1]]).filter(p => p[0] >= t0 && p[0] <= now)) : [];
+    const prev = range && !zoom ? parts(all.map(p => [p[0] + 365, p[1]]).filter(p => p[0] >= t0 && p[0] <= tE)) : [];
     const svg = '<svg viewBox="0 0 ' + W + ' ' + Hh + '" role="img" aria-label="Füllstand ' + esc(r.name) + ' seit ' + date(t0, true) + '">' + g +
-      parts(P).map(q => '<path class="wt-area" d="' + line(q) + 'L' + x(q[q.length - 1][0]) + ' ' + y(0) + 'L' + x(q[0][0]) + ' ' + y(0) + 'Z"/>').join('') +
-      prev.map(q => '<path class="wt-prev" d="' + line(q) + '"/>').join('') + parts(P).map(q => '<path class="wt-line" d="' + line(q) + '"/>').join('') + tx + '</svg>';
+      parts(P).map(q => '<path class="wt-area" d="' + line(q) + 'L' + x(q[q.length - 1][0]) + ' ' + y(lo0) + 'L' + x(q[0][0]) + ' ' + y(lo0) + 'Z"/>').join('') + (O ? fan(O, 1, 3, x, y, 'wt-f2') : '') +
+      prev.map(q => '<path class="wt-prev" d="' + line(q) + '"/>').join('') + parts(P).map(q => '<path class="wt-line" d="' + line(q) + '"/>').join('') + (O ? '<line class="wt-now" x1="' + x(now) + '" x2="' + x(now) + '" y1="' + top + '" y2="' + (top + ch) + '"/><path class="wt-line wt-fc" d="' + line(O.map(p => [p[0], p[2]])) + '"/>' : '') + tx + '</svg>';
     const near = d => all.reduce((b, p) => Math.abs(p[0] - d) <= 5 && (!b || Math.abs(p[0] - d) < Math.abs(b[0] - d)) ? p : b, null);
     const lo = P.reduce((b, p) => p[1] < b[1] ? p : b), top1 = P.reduce((b, p) => p[1] > b[1] ? p : b), cmp = [[7, 'vor einer Woche'], [30, 'vor 30 Tagen'], [365, 'vor einem Jahr']].map(c => { const p = old >= c[0] - 5 && near(now - c[0]); return p ? c[1] + ' ' + fmt(p[1]) + ' %' : ''; }).filter(Boolean);
     let cap = (all[all.length - 1][0] === now ? 'Heute ' : 'Zuletzt ') + fmt(all[all.length - 1][1]) + ' %' + (cmp.length ? ', ' + cmp.join(', ') : '') + '. Im gezeigten Zeitraum am niedrigsten am ' + date(lo[0], span > 330) + ' (' + fmt(lo[1]) + ' %), am höchsten am ' + date(top1[0], span > 330) + ' (' + fmt(top1[1]) + ' %).';
+    if (O) {
+      const at = h => O.find(p => p[0] === O[0][0] + h);
+      cap = 'Geschätzter Ausblick: in einer Woche ' + von(at(7)[1], at(7)[3]) + ' %, in 30 Tagen ' + von(at(30)[1], at(30)[3]) + ' % (Fläche), am ehesten etwa ' + fmt(at(30)[2]) + ' % (gepunktet). Gerechnet aus Verlauf, Jahreszeit und Regenvorhersage für 7 Tage. Was der Betreiber ablässt, ist nicht bekannt. ' + cap;
+    }
     if (prev.length) cap += ' Gestrichelt: ein Jahr davor.';
     if (parts(P).length > 1) cap += ' In der Lücke liegen keine Werte vor.';
     if (hi > 101) cap += ' Über 100 %: Der Hochwasserschutzraum ist teilweise gefüllt.';
@@ -396,6 +421,7 @@
     const head = '<section class="sec wt"><div class="sec-h"><h2>Talsperren</h2><span>' + 'antippen für Verlauf' + '</span></div>';
     if (!d.list.length) return head + '<p class="wt-msg">Für diese Region sind noch keine Talsperrendaten eingebunden.</p></section>';
     const rows = d.list.map(r => {
+      damPos.set(r.id, r);
       let pc = r.percent != null ? r.percent : r.volume_hm3 != null && r.capacity_hm3 ? r.volume_hm3 / r.capacity_hm3 * 100 : null;
       const w = pc == null ? 0 : Math.max(0, Math.min(100, pc));
       const vol = r.volume_hm3 != null && r.capacity_hm3 != null ? fmt(r.volume_hm3, 1) + ' von ' + fmt(r.capacity_hm3, 1) + ' Mio. m³' : r.capacity_hm3 != null ? 'Stauraum ' + fmt(r.capacity_hm3, 1) + ' Mio. m³' : '';
@@ -430,7 +456,7 @@
       const dm = ev.target.closest('[data-wt-dam]');
       if (dm) {
         const id = dm.getAttribute('data-wt-dam'), k = 'dam-' + id;
-        if (open.has(k)) open.delete(k); else { open.add(k); loadDam(id); }
+        if (open.has(k)) open.delete(k); else { open.add(k); loadDam(id, damPos.get(id)); }
         if (rerenderFn) rerenderFn();
         const b = rootEl.querySelector('[data-wt-dam="' + id + '"]'); if (b) b.focus({ preventScroll: true });
         return;

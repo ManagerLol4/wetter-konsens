@@ -11,6 +11,12 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v49 – 27.12.2026 – ManagerLol4 (mit Claude)
+- **Ausblick für Bäche und kleine Flüsse in NRW** (3 Tage) in der Pegelkurve: gepunktet der wahrscheinlichste Stand, dunkle Fläche = da landet er meistens, helle Fläche = ungünstiger Fall.
+- **Ausblick für Talsperren** (30 Tage), eigener Knopf „Ausblick“ und in den anderen Zeiträumen. Geht ab 45 Tagen Aufzeichnung, also zunächst nur beim Wupperverband.
+- Grobe Schätzung aus Verlauf und Regenvorhersage, keine amtliche Vorhersage. Plötzlicher Starkregen wird meist unterschätzt.
+- Technik: neu `docs/ausblick.js` (Quantilsregression, gelernt an 21 Pegeln und 13 Talsperren; Testergebnisse stehen im Kopf der Datei).
+
 ## 27.12.2026 – ManagerLol4 (mit Claude), nur Home Assistant
 - **Talsperren werden dauerhaft aufgezeichnet**: keine Grenze von 3 Jahren mehr, nichts wird gelöscht. Zusätzlich schreibt Home Assistant Langzeitdateien
   für eigene Auswertungen: `wetter_konsens/talsperren/talsperren-<Jahr>.csv` (Datum, Talsperre, Inhalt, Vollstau, Prozent; öffnet sich in Excel).
