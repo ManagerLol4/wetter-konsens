@@ -38,11 +38,11 @@
     const d = km(loc, o), ts = o.epoch * 1000;
     if (d > 25) return null;
     if (Date.now() - ts > 90 * 6e4) return { err: 'Die Station hat seit über 90 Minuten nichts gesendet.' };
-    return { name: o.neighborhood || o.stationID, d, ts, t: m.temp, h: o.humidity, dew: m.dewpt, w: m.windSpeed, g: m.windGust, wd: o.winddir, rate: m.precipRate, sum: m.precipTotal };
+    return { name: pws.name || o.neighborhood || o.stationID, d, ts, t: m.temp, h: o.humidity, dew: m.dewpt, w: m.windSpeed, g: m.windGust, wd: o.winddir, rate: m.precipRate, sum: m.precipTotal };
   }
 
   async function load(loc, pws) {
-    const key = loc.lat.toFixed(3) + ',' + loc.lon.toFixed(3) + (pws ? pws.id + pws.key : ''), c = cache.get(key);
+    const key = loc.lat.toFixed(3) + ',' + loc.lon.toFixed(3) + (pws ? pws.id + pws.key + pws.name : ''), c = cache.get(key);
     if (c && Date.now() - c.at < 10 * 6e4) return c;
     const [dwd, priv, own] = await Promise.all([loadDwd(loc).catch(() => null), loadPriv(loc).catch(() => null), loadPws(loc, pws).catch(() => ({ err: 'Station nicht erreichbar.' }))]);
     const o = { at: Date.now(), dwd, priv, own };
@@ -69,13 +69,16 @@
   const age = ts => { const m = Math.round((Date.now() - ts) / 6e4); return m < 2 ? 'gerade eben' : m < 60 ? 'vor ' + m + ' Min.' : 'vor ' + Math.round(m / 60) + ' Std.'; };
 
   // Kurzzeile unter dem Kopf der Wetterseite
+  // Wert der eigenen Station für die große Zahl oben, höchstens 1 Stunde alt; sonst null
+  const own = o => o && o.own && !o.own.err && Date.now() - o.own.ts < 36e5 ? o.own : null;
+  const ownPlace = s => '<div class="ob-top">Gemessen in <b>' + esc(s.name) + '</b>, ' + age(s.ts) + '</div>';
   function heroLine(o) {
     if (!o) return '';
     const p = [];
-    if (o.own && !o.own.err) p.push('<b>' + f1(o.own.t) + '°</b> an der Station ' + esc(o.own.name));
+    if (o.own && !o.own.err && !own(o)) p.push('<b>' + f1(o.own.t) + '°</b> an der Station ' + esc(o.own.name));
     if (o.dwd) p.push('<b>' + f1(o.dwd.w.temperature) + '°</b> an der DWD-Station ' + esc(o.dwd.name) + (o.dwd.dist != null ? ' (' + Math.round(o.dwd.dist) + ' km)' : ''));
     if (o.priv && o.priv.n >= 3) p.push('<b>' + f1(o.priv.t) + '°</b> bei ' + o.priv.n + ' privaten Stationen im Umkreis von ' + o.priv.r + ' km');
-    return p.length ? '<div class="hero-meta ob-line">Gemessen: ' + p.join(', ') + '</div>' : '';
+    return p.length ? '<div class="hero-meta ob-line">' + (own(o) ? 'Außerdem gemessen: ' : 'Gemessen: ') + p.join(', ') + '</div>' : '';
   }
 
   // Abschnitt „Gemessen“ mit Vergleich zur Vorhersage
@@ -117,5 +120,5 @@
       '<p class="ob-src">Quellen: Deutscher Wetterdienst über Bright Sky; private Stationen von <a href="https://sensor.community" target="_blank" rel="noopener">Sensor.Community</a> (ODbL), offensichtliche Ausreißer herausgefiltert' + (s && !s.err ? '; Station ' + esc(s.name) + ' über Weather Underground' : '') + '.</p></section>';
   }
 
-  window.WKObs = { load, heroLine, html, sensors };
+  window.WKObs = { load, own, ownPlace, f1, heroLine, html, sensors };
 })();

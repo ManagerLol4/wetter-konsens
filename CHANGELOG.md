@@ -11,6 +11,12 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v42 – 27.12.2026 – ManagerLol4 (mit Claude)
+- **Messwert ganz oben**: Mit eigener Wetterstation zeigt die große Zahl auf der Startseite die gemessene Temperatur, darüber Standort und Alter
+  („Gemessen in …, vor 5 Min.“). Der Durchschnitt der Modelle steht klein darunter. Ist der Messwert älter als 1 Stunde, gilt wieder der Durchschnitt.
+- **Name des Standorts** frei wählbar (Einstellungen → Wetterstation in der Nähe).
+- Technik: `docs/obs.js` (`own`, `ownPlace`), `heroHtml` in `docs/app.js`, Einstellung `pwsName`.
+
 ## v41 – 27.12.2026 – ManagerLol4 (mit Claude)
 - **Pegel merken**: Stern antippen, dann steht der Pegel immer oben, auch wenn er weiter weg ist.
 - **Neu: Eschbach** (Ablauf Eschbachtalsperre und Luhnshammer) vom Wupperverband, mit dessen Warnwerten.

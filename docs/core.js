@@ -45,7 +45,7 @@
     big: false,              // Ansicht „Leicht lesbar“: große Schrift, nur das Wichtigste (hat Vorrang vor extended/feat)
     feat: {},              // einzelne Zusatzfunktionen ohne Erweiterten Modus: env (Umwelt), models (Modellvergleich), mapx (Karten-Extras), tune (Feineinstellungen)
     weighted: false,         // bessere Modelle bei der Temperatur stärker zählen (Gewichte aus skill.js)
-    pwsId: '', pwsKey: '',   // eigene Wetterstation bei Weather Underground; bleibt nur auf diesem Gerät
+    pwsId: '', pwsKey: '', pwsName: '',   // eigene Wetterstation bei Weather Underground; bleibt nur auf diesem Gerät
     favorites: [],           // Lieblingsmodelle (Quellen-IDs) für den Vergleich
   };
 
