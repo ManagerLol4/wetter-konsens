@@ -769,7 +769,7 @@
     if (!/Android/i.test(navigator.userAgent)) return '';
     widgetLink();
     return setFold('set_widget', 'Widget für den Startbildschirm', '<p class="grp-note">Zeigt Messwert, Regen in den nächsten 2 Stunden und bis zu 3 gemerkte Pegel, ohne die App zu öffnen.</p>' +
-      '<ol class="wg-steps"><li><a class="btn sec" href="widget/wetter-konsens-widget.apk" download>Widget-App laden</a><span>Datei öffnen und installieren. Android fragt dabei, ob dein Browser Apps installieren darf.</span></li>' +
+      '<ol class="wg-steps"><li><a class="btn sec" href="widget/wetter-konsens-widget.apk" download>Widget-App laden</a><span>Version 1.1. Datei öffnen und installieren, auch zum Aktualisieren. Android fragt dabei, ob dein Browser Apps installieren darf.</span></li>' +
       '<li><a class="btn" id="btnWidget" href="#">Ans Widget übergeben</a><span>Gibt Ort, Station und Pegel weiter. Nach Änderungen hier noch einmal tippen.</span></li>' +
       '<li><span>In der Widget-App auf „Widget auf den Startbildschirm legen“ tippen.</span></li></ol>');
   }

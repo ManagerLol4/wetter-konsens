@@ -97,14 +97,15 @@ final class Data {
         return val(c.getDouble("temperature_2m"), cfg.optString("name") + " (Vorhersage)", c.getLong("time") * 1000);
     }
 
-    /** Regen in den nächsten 2 Stunden nach DWD-Radar, gleiche Regeln wie nowcast() in docs/core.js; "" = keine Aussage (außerhalb Deutschlands). */
-    static String rain(JSONObject cfg, Http http, long now) throws IOException, JSONException {
+    /** Regen in den nächsten 2 Stunden nach DWD-Radar, gleiche Regeln wie nowcast() in docs/core.js; null = keine Aussage (außerhalb Deutschlands).
+     *  { text, bars: Regen je 5 Minuten, wet: regnet es gerade } */
+    static JSONObject rain(JSONObject cfg, Http http, long now) throws IOException, JSONException {
         JSONObject j = new JSONObject(http.get("https://api.brightsky.dev/radar?distance=2000&format=plain&lat=" + cfg.getDouble("lat") + "&lon=" + cfg.getDouble("lon")
             + "&date=" + Instant.ofEpochMilli(now - 300000).toString().substring(0, 19) + "Z"));
         JSONObject at = j.optJSONObject("latlon_position");
-        if (at == null) return "";
+        if (at == null) return null;
         int x = (int) Math.round(at.optDouble("x", -9)), y = (int) Math.round(at.optDouble("y", -9));
-        if (x < 0 || y < 0) return "";
+        if (x < 0 || y < 0) return null;
         JSONArray f = j.getJSONArray("radar");
         List<double[]> v = new ArrayList<>();
         for (int i = 0; i < f.length(); i++) {
@@ -116,23 +117,82 @@ final class Data {
                     if (!g.getJSONArray(a).isNull(b)) { s += g.getJSONArray(a).getDouble(b); n++; }
             if (n > 0 && t > now - 300000) v.add(new double[] { t, s / n / 100 });
         }
-        return rainText(v, now);
+        String s = rainText(v, now);
+        if (s.isEmpty()) return null;
+        JSONArray bars = new JSONArray();
+        for (double[] p : v) bars.put(Math.round(p[1] * 100) / 100.0);
+        return new JSONObject().put("text", s).put("bars", bars).put("wet", wet(v, 0) && wet(v, 1));
     }
     static String rainText(List<double[]> v, long now) {
         if (v.size() < 6) return "";
         int b = -1, last = v.size() - 1;
         for (int i = 0; i <= last && b < 0; i++) if (wet(v, i) && (i == last || wet(v, i + 1))) b = i;
-        if (b < 0) return "Trocken bis mindestens " + clock((long) v.get(last)[0]) + " Uhr";
+        if (b < 0) return "Trocken bis mind. " + clock((long) v.get(last)[0]) + " Uhr";
         int e = b;
         for (int i = b; i <= last && i - e <= 3; i++) if (wet(v, i)) e = i;
         boolean open = e >= last - 2;
         String from = clock((long) v.get(b)[0]), to = clock((long) v.get(e)[0] + 300000);
-        if (b == 0) return open ? "Regen, hält länger an" : "Regen bis etwa " + to + " Uhr";
-        return "Regen ab etwa " + from + (open ? " Uhr" : " bis " + to + " Uhr");
+        if (b == 0) return open ? "Regen, hält länger an" : "Regen bis " + to + " Uhr";
+        return open ? "Regen ab " + from + " Uhr" : "Regen " + from + " bis " + to + " Uhr";
     }
     private static boolean wet(List<double[]> v, int i) { return i < v.size() && v.get(i)[1] >= 0.02; }
 
-    /** Zeilen für die gemerkten Pegel: { text, warn }. */
+    private static final String[] MODELS = { "icon_seamless", "ecmwf_ifs025", "gfs_seamless", "meteofrance_seamless" };
+
+    /** Nächste Stunden und Tageswerte, Mittel aus 4 Modellen: { off, h: [[Zeit, Grad, Symbol], …], lo, hi }. */
+    static JSONObject hours(JSONObject cfg, Http http, long now) throws IOException, JSONException {
+        JSONObject j = new JSONObject(http.get("https://api.open-meteo.com/v1/forecast?hourly=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&forecast_days=2&timezone=auto&timeformat=unixtime&models="
+            + String.join(",", MODELS) + "&latitude=" + cfg.getDouble("lat") + "&longitude=" + cfg.getDouble("lon")));
+        JSONObject h = j.getJSONObject("hourly"), d = j.getJSONObject("daily");
+        JSONArray t = h.getJSONArray("time"), out = new JSONArray();
+        for (int i = 0; i < t.length(); i++) {
+            long ts = t.getLong(i) * 1000;
+            double c = avg(h, "temperature_2m_", i);
+            if (ts <= now - 3600000L || Double.isNaN(c)) continue;
+            out.put(new JSONArray().put(ts).put(Math.round(c * 10) / 10.0).put(icon(codes(h, i), avg(h, "is_day_", i) >= 0.5)));
+        }
+        JSONObject r = new JSONObject().put("off", j.getInt("utc_offset_seconds")).put("h", out);
+        double lo = avg(d, "temperature_2m_min_", 0), hi = avg(d, "temperature_2m_max_", 0);
+        if (!Double.isNaN(lo) && !Double.isNaN(hi)) r.put("lo", lo).put("hi", hi);
+        return r;
+    }
+    private static double avg(JSONObject h, String key, int i) {
+        double s = 0; int n = 0;
+        for (String m : MODELS) { JSONArray a = h.optJSONArray(key + m); if (a != null && !a.isNull(i)) { s += a.optDouble(i); n++; } }
+        return n == 0 ? Double.NaN : s / n;
+    }
+    private static List<Integer> codes(JSONObject h, int i) {
+        List<Integer> l = new ArrayList<>();
+        for (String m : MODELS) { JSONArray a = h.optJSONArray("weather_code_" + m); if (a != null && !a.isNull(i)) l.add(a.optInt(i)); }
+        return l;
+    }
+    /** Symbol nach Mehrheit der Modelle: Niederschlag, wenn mindestens die Hälfte ihn sieht. */
+    static String icon(List<Integer> codes, boolean day) {
+        int wet = 0, snow = 0, thunder = 0, fog = 0, sky = 0, n = codes.size();
+        for (int c : codes) {
+            if (c >= 95) thunder++;
+            if (c >= 71 && c <= 77 || c == 85 || c == 86) snow++;
+            if (c >= 51) wet++; else if (c == 45 || c == 48) { fog++; sky += 3; } else sky += c;
+        }
+        if (n == 0) return "cloud";
+        if (thunder * 2 >= n) return "thunder";
+        if (wet * 2 >= n) return snow * 2 >= wet ? "snow" : "rain";
+        if (fog * 2 >= n) return "fog";
+        double s = (double) sky / (n - wet);
+        return s < 1 ? day ? "sun" : "moon" : s < 2.5 ? day ? "partly" : "partlynight" : "cloud";
+    }
+    static String theme(String icon, boolean day) {
+        switch (icon) {
+            case "thunder": return "thunder";
+            case "snow": return "snow";
+            case "rain": return "rain";
+            case "sun": case "partly": return "clear";
+            case "moon": case "partlynight": return "night";
+            default: return day ? "cloud" : "nightcloud";
+        }
+    }
+
+    /** Die gemerkten Pegel: { name, val, warn }. */
     static JSONArray gauges(JSONArray favs, Http http, long now) throws IOException, JSONException {
         JSONArray out = new JSONArray();
         Map<String, JSONObject> land = new HashMap<>(), wsv = new HashMap<>();
@@ -171,7 +231,7 @@ final class Data {
                     warn = !old && c.optString("stateMnwMhw").equals("high");
                 }
             }
-            out.put(new JSONObject().put("text", name + "  " + tail).put("warn", warn));
+            out.put(new JSONObject().put("name", name).put("val", tail).put("warn", warn));
         }
         return out;
     }

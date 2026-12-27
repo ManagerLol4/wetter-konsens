@@ -11,6 +11,11 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v45 – 27.12.2026 – ManagerLol4 (mit Claude)
+- **Widget 1.1 in neuem Design**: Hintergrund und Symbol je nach Wetter, die nächsten 12 Stunden, Regen der nächsten 2 Stunden als Balken und Pegel als Kacheln
+  (rot ab Warnwert). Je höher man das Widget zieht, desto mehr zeigt es. Neu laden unter Einstellungen → Widget für den Startbildschirm.
+- Technik: `Data.hours/icon/theme` und `Widget.views` in `widget-android/`.
+
 ## v44 – 27.12.2026 – ManagerLol4 (mit Claude)
 - **Messwert sofort da**: Der letzte Wert deiner Station steht beim Öffnen gleich oben und wird dann aktualisiert.
 - **Letzte 24 Stunden** als Kurve mit Regen, tiefstem und höchstem Wert, unter „Gemessen“ (DWD-Station oder eigene Station).

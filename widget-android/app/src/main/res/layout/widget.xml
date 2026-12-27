@@ -1,25 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/root"
-    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
-    android:gravity="center_vertical" android:background="@drawable/widget_bg"
-    android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingTop="10dp" android:paddingBottom="10dp">
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:gravity="center_vertical" android:background="@drawable/bg_nightcloud" android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingTop="10dp" android:paddingBottom="12dp">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
-        <TextView android:id="@+id/temp" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="–°" android:textColor="@color/ink" android:textSize="38sp" android:fontFamily="sans-serif-condensed-medium"
-            android:includeFontPadding="false" android:maxLines="1" />
-        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
-            <TextView android:id="@+id/place" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="Wetter-Konsens" android:textColor="@color/ink" android:textSize="14sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" />
-            <TextView android:id="@+id/when" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="" android:textColor="@color/muted" android:textSize="12sp" android:maxLines="1" android:ellipsize="end" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/temp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="42sp" android:textColor="#FFFFFF" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:text="–°" android:fontFamily="sans-serif-light"/>
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
+                    <TextView android:id="@+id/place" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="15sp" android:textColor="#FFFFFF" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:text="Wetter-Konsens" android:fontFamily="sans-serif-medium"/>
+                    <TextView android:id="@+id/when" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="12sp" android:textColor="#D9FFFFFF" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:layout_marginTop="3dp"/>
+                </LinearLayout>
+            </LinearLayout>
         </LinearLayout>
+        <ImageView android:id="@+id/icon" android:layout_width="54dp" android:layout_height="54dp" android:layout_marginStart="8dp" android:src="@drawable/ic_partly" android:contentDescription="@null" />
     </LinearLayout>
-    <TextView android:id="@+id/rain" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp"
-        android:text="" android:textColor="@color/ink" android:textSize="14sp" android:maxLines="2" android:ellipsize="end" />
-    <TextView android:id="@+id/g0" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp"
-        android:textColor="@color/muted" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" android:visibility="gone" />
-    <TextView android:id="@+id/g1" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:textColor="@color/muted" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" android:visibility="gone" />
-    <TextView android:id="@+id/g2" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:textColor="@color/muted" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" android:visibility="gone" />
+    <LinearLayout android:id="@+id/rainrow" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal" android:gravity="center_vertical" android:visibility="gone">
+        <ImageView android:layout_width="14dp" android:layout_height="14dp" android:layout_marginEnd="6dp" android:src="@drawable/ic_drop" android:contentDescription="@null" />
+        <TextView android:id="@+id/rain" android:layout_width="0dp" android:layout_height="wrap_content" android:textSize="13sp" android:textColor="#FFFFFF" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:layout_weight="1"/>
+        <ImageView android:id="@+id/bars" android:layout_width="84dp" android:layout_height="18dp" android:layout_marginStart="8dp" android:scaleType="fitXY" android:visibility="gone" android:contentDescription="@null" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/hours" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="9dp" android:orientation="horizontal" android:visibility="gone" />
+    <LinearLayout android:id="@+id/gauges" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="9dp" android:orientation="horizontal" android:baselineAligned="false" android:visibility="gone" />
 </LinearLayout>

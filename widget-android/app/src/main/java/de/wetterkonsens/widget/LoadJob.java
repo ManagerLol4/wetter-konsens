@@ -35,6 +35,7 @@ public class LoadJob extends JobService {
             JSONObject t = Data.temp(cfg, Data::http, now);
             if (t != null) s.put("temp", t);
             try { s.put("rain", Data.rain(cfg, Data::http, now)).put("rainAt", now); } catch (java.io.IOException | JSONException e) { /* alter Stand */ }
+            try { s.put("fc", Data.hours(cfg, Data::http, now)).put("fcAt", now); } catch (java.io.IOException | JSONException e) { /* alter Stand */ }
             JSONArray f = cfg.optJSONArray("favs");
             if (f == null || f.length() == 0) s.remove("gauges");
             else try { s.put("gauges", Data.gauges(f, Data::http, now)).put("gaugesAt", now); } catch (java.io.IOException | JSONException e) { /* alter Stand */ }

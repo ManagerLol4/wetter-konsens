@@ -13,9 +13,9 @@ public class DataTest {
     static List<double[]> v(double... mm) { List<double[]> l = new ArrayList<>(); for (int i = 0; i < 25; i++) l.add(new double[] { NOW + i * 300000L, i < mm.length ? mm[i] : 0 }); return l; }
 
     @Test public void rainSentences() {
-        assertEquals("Trocken bis mindestens 22:30 Uhr", Data.rainText(v(), NOW));
-        assertEquals("Regen ab etwa 20:50 bis 21:10 Uhr", Data.rainText(v(0, 0, 0, 0, .1, .1, .1, .1), NOW));
-        assertEquals("Regen bis etwa 20:45 Uhr", Data.rainText(v(.1, .1, .1), NOW));
+        assertEquals("Trocken bis mind. 22:30 Uhr", Data.rainText(v(), NOW));
+        assertEquals("Regen 20:50 bis 21:10 Uhr", Data.rainText(v(0, 0, 0, 0, .1, .1, .1, .1), NOW));
+        assertEquals("Regen bis 20:45 Uhr", Data.rainText(v(.1, .1, .1), NOW));
         double[] all = new double[25]; java.util.Arrays.fill(all, .1);
         assertEquals("Regen, hält länger an", Data.rainText(v(all), NOW));
         assertEquals("", Data.rainText(new ArrayList<>(), NOW));
@@ -35,18 +35,24 @@ public class DataTest {
     @Test public void gauges() throws Exception {
         String j = "{\"s\":[{\"id\":\"wv-A\",\"v\":35,\"d\":-4,\"ts\":" + NOW + ",\"inf\":[130,170]},{\"id\":\"wv-B\",\"v\":140,\"d\":20,\"ts\":" + NOW + ",\"inf\":[130,170]},{\"id\":\"wv-C\",\"v\":10,\"d\":0,\"ts\":1}]}";
         JSONArray f = new JSONArray("[{id:'land-wv-A',name:'A'},{id:'land-wv-B',name:'B'},{id:'land-wv-C',name:'C'},{id:'land-wv-D',name:'D'}]"), r = Data.gauges(f, u -> j, NOW);
-        assertEquals("A  35 cm ↓", r.getJSONObject(0).getString("text")); assertFalse(r.getJSONObject(0).getBoolean("warn"));
-        assertEquals("B  140 cm ↑", r.getJSONObject(1).getString("text")); assertTrue(r.getJSONObject(1).getBoolean("warn"));
-        assertEquals("C  10 cm (alt)", r.getJSONObject(2).getString("text")); assertEquals("D  keine Daten", r.getJSONObject(3).getString("text"));
+        assertEquals("35 cm ↓", r.getJSONObject(0).getString("val")); assertFalse(r.getJSONObject(0).getBoolean("warn"));
+        assertEquals("140 cm ↑", r.getJSONObject(1).getString("val")); assertTrue(r.getJSONObject(1).getBoolean("warn"));
+        assertEquals("10 cm (alt)", r.getJSONObject(2).getString("val")); assertEquals("keine Daten", r.getJSONObject(3).getString("val"));
+    }
+    @Test public void icons() {
+        assertEquals("sun", Data.icon(java.util.Arrays.asList(0, 0, 1, 0), true)); assertEquals("moon", Data.icon(java.util.Arrays.asList(0, 0), false));
+        assertEquals("partly", Data.icon(java.util.Arrays.asList(2, 1, 3, 2), true)); assertEquals("cloud", Data.icon(java.util.Arrays.asList(3, 3, 61, 3), true));
+        assertEquals("rain", Data.icon(java.util.Arrays.asList(61, 80, 3, 3), true)); assertEquals("snow", Data.icon(java.util.Arrays.asList(71, 73, 61, 3), true));
+        assertEquals("thunder", Data.icon(java.util.Arrays.asList(95, 95, 61, 3), true)); assertEquals("cloud", Data.icon(new ArrayList<>(), true));
     }
     /** Echte Dienste, damit Formatänderungen auffallen. */
     @Test public void live() throws Exception {
         JSONObject cfg = new JSONObject("{lat:50.94,lon:6.96,name:'Köln',sel:'dwd'}");
         long now = System.currentTimeMillis();
         JSONObject t = Data.temp(cfg, Data::http, now);
-        String rain = Data.rain(cfg, Data::http, now);
+        JSONObject rain = Data.rain(cfg, Data::http, now), fc = Data.hours(cfg, Data::http, now);
         JSONArray g = Data.gauges(new JSONArray("[{id:'land-wv-SLUH',name:'Eschbach'},{id:'a6ee8177-107b-47dd-bcfd-30960ccc6e9c',name:'Rhein Köln'}]"), Data::http, now);
-        System.out.println("LIVE " + t + " | " + rain + " | " + g);
-        assertNotNull(t); assertFalse(rain.isEmpty()); assertFalse(g.toString().contains("keine Daten"));
+        System.out.println("LIVE " + t + " | " + rain + " | " + fc + " | " + g);
+        assertNotNull(t); assertFalse(rain.getString("text").isEmpty()); assertTrue(fc.getJSONArray("h").length() > 20); assertTrue(fc.has("hi")); assertFalse(g.toString().contains("keine Daten"));
     }
 }
