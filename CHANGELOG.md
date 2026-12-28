@@ -11,6 +11,12 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v52 – 28.12.2026 – ManagerLol4 (mit Claude)
+- **Bereich Umwelt übersichtlicher**: statt sieben ausgeklappter Abschnitte eine kurze Liste, geordnet nach „Wasser“ und „Luft und Wetter“.
+  Jede Zeile zeigt das Wichtigste gleich mit, wo es passt mit Ampelpunkt. Antippen klappt sie auf, offene Zeilen bleiben gemerkt.
+- Pegel und Talsperren zeigen zuerst die 5 nächsten, der Rest kommt über „Weitere anzeigen“. Erklärungen und Quellen sind eingeklappt.
+- Technik: `parts()` statt `html()` in `docs/water.js` und `docs/atmo.js`.
+
 ## v51 – 28.12.2026 – ManagerLol4 (mit Claude)
 - **Station von Weather Underground nur noch bis 2 km** um den Ort (vorher 25 km). Weiter weg steht oben der Durchschnitt der Modelle, auch Anpassung der Vorhersage,
   Abschnitt „Gemessen“ und Übergabe ans Widget lassen die Station dann weg. Die Einstellungen zeigen die Entfernung.

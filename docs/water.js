@@ -10,7 +10,8 @@
   let wvP = null;            // Bundespegel mit Vorhersage (rund 40, z. B. am Rhein); steht nicht in der Pegelliste
   const withWv = () => wvP || (wvP = getJson(PO + '.json?timeseries=WV').then(l => new Set(l.map(s => s.uuid))).catch(() => { wvP = null; return new Set(); }));
   const open = new Set();    // aufgeklappte Pegel
-  const STEP = 8;
+  const STEP = 5;
+  let damAll = false;        // alle Talsperren zeigen statt nur der nächsten
   let limit = STEP;          // so viele Pegel zeigt die Liste
   let rerenderFn = null;
   const bound = new WeakSet();
@@ -182,13 +183,34 @@
   }
 
   // ---------- Darstellung ----------
-  function html(data, loc) {
+  function parts(data, loc) {
     data = data || (loc && part.get(keyOf(loc)));
-    if (!data || !(data.gauges || data.flood || data.dams)) return '<section class="sec wt"><div class="sec-h"><h2>Wasser</h2><span>' + esc(loc && loc.name ? loc.name : '') + '</span></div>' +
-      '<div class="wt-load"><span class="spin">' + SPIN + '</span>Lade Pegel, Abflussvorhersage und Talsperren …</div></section>';
-    const wait = (name, h) => '<section class="sec wt"><div class="sec-h"><h2>' + h + '</h2></div><div class="wt-load"><span class="spin">' + SPIN + '</span>Lädt …</div></section>';
-    return (data.gauges ? gaugesHtml(data.gauges) : wait('gauges', 'Pegel in der Nähe')) + (data.flood ? floodHtml(data.flood) : wait('flood', 'Abflussvorhersage')) + (data.dams ? damsHtml(data.dams) : '');
+    data = data || {};
+    const wait = '<div class="wt-load"><span class="spin">' + SPIN + '</span>Lädt …</div>', L = { say: 'lädt …' };
+    const p = (id, title, d, say, fn) => ({ id, title, ...(d ? say(d) : L), html: d ? fn(d) : wait });
+    return [p('e-pegel', 'Bäche und Flüsse', data.gauges, gaugesSay, gaugesHtml), p('e-dams', 'Talsperren', data.dams, damsSay, damsHtml), p('e-flood', 'Flussvorhersage 30 Tage', data.flood, floodSay, floodHtml)];
   }
+  // Kurzfassung je Bereich für die zugeklappte Zeile: { say, c } mit c = Ampelfarbe g, y, r
+  const shown = g => { const P = window.WKPegel; return g.list.filter(s => !P || P.has(s.k) || P.isFav(s.uuid)); };
+  function gaugesSay(g) {
+    if (!g.ok) return { say: 'gerade nicht erreichbar' };
+    const L = shown(g).filter(s => s.amp || s.stt), col = s => s.amp ? s.amp.c : 'r';
+    if (!L.length) return { say: g.list.length ? 'keine Einstufung für die Auswahl' : 'kein Pegel in der Nähe' };
+    const c = L.some(s => col(s) === 'r') ? 'r' : L.some(s => col(s) === 'y') ? 'y' : 'g';
+    if (c === 'g') return { c, say: L.length === 1 ? 'Ein Pegel, unauffällig' : (L.length === shown(g).length ? 'Alle ' : '') + L.length + ' Pegel unauffällig' };
+    const H = L.filter(s => col(s) === c).sort((a, b) => a.dist - b.dist), s = H[0];
+    return { c, say: s.water + ' ' + s.name + ': ' + (s.amp ? s.amp.t : s.stt) + (H.length > 1 ? ', ' + (H.length - 1) + (H.length > 2 ? ' weitere' : ' weiterer') : '') };
+  }
+  const damPc = r => r.percent != null ? r.percent : r.volume_hm3 != null && r.capacity_hm3 ? r.volume_hm3 / r.capacity_hm3 * 100 : null;
+  function damsSay(d) {
+    if (!d.ok) return { say: 'gerade nicht erreichbar' };
+    const v = d.list.map(damPc).filter(x => x != null);
+    if (!v.length) return { say: 'keine Daten für diese Region' };
+    const m = v.reduce((a, b) => a + b, 0) / v.length, am = window.WKPegel ? WKPegel.damAmpel(m) : null;
+    return { c: am && am.c, say: 'Im Schnitt zu ' + fmt(m) + ' % gefüllt' };
+  }
+  // Text aufklappbar, damit Erklärungen und Quellen nicht die Liste erschlagen
+  const why = t => '<details class="wt-why"><summary>Erklärung und Quellen</summary><p class="wt-note">' + t + '</p></details>';
 
   const STATE = { low: ['Niedrigwasser', 'low'], normal: ['normal', 'norm'], high: ['Hochwasser', 'high'], 'out-dated': ['Messwert veraltet', 'old'],
     info1: ['Informationswert 1 erreicht', 'high'], info2: ['Informationswert 2 erreicht', 'high'], info3: ['Informationswert 3 erreicht', 'high'] };
@@ -197,7 +219,7 @@
   function gaugesHtml(g) {
     const head = '<section class="sec wt"><div class="sec-h"><h2>Pegel in der Nähe</h2><span>antippen für Verlauf, Stern zum Merken</span></div>';
     const lands = window.WKPegel && g && g.list ? Object.keys(WKPegel.PORTAL).filter(k => g.list.some(s => s.land === k)) : [];
-    const note = '<p class="wt-note">Grün: üblicher Stand, Gelb: eher niedrig oder erhöht, Rot: Niedrig- oder Hochwasser. Ohne Zentimeterangabe heißt Grün nur, dass kein Hochwasser gemeldet ist. Bundeswasserstraßen: PEGELONLINE (WSV). Bäche und Flüsse: Datenquelle <a href="https://www.hochwasserzentralen.de" target="_blank" rel="noopener">www.hochwasserzentralen.de</a>' + (g && g.updated ? ', Stand ' + new Date(g.updated).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '') + '. ' + (lands.length ? 'Wasserstände: ' + lands.map(k => '<a href="' + WKPegel.PORTAL[k][1] + '" target="_blank" rel="noopener">' + esc(WKPegel.PORTAL[k][0]) + '</a>').join(', ') + '. Ohne Zentimeterangabe gibt es' : 'Dort gibt es') + ' nur die Hochwasserlage, den Messwert zeigt der Link beim Land. Ungeprüfte Rohdaten.</p>';
+    const note = why('Grün: üblicher Stand, Gelb: eher niedrig oder erhöht, Rot: Niedrig- oder Hochwasser. Ohne Zentimeterangabe heißt Grün nur, dass kein Hochwasser gemeldet ist. Bundeswasserstraßen: PEGELONLINE (WSV). Bäche und Flüsse: Datenquelle <a href="https://www.hochwasserzentralen.de" target="_blank" rel="noopener">www.hochwasserzentralen.de</a>' + (g && g.updated ? ', Stand ' + new Date(g.updated).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '') + '. ' + (lands.length ? 'Wasserstände: ' + lands.map(k => '<a href="' + WKPegel.PORTAL[k][1] + '" target="_blank" rel="noopener">' + esc(WKPegel.PORTAL[k][0]) + '</a>').join(', ') + '. Ohne Zentimeterangabe gibt es' : 'Dort gibt es') + ' nur die Hochwasserlage, den Messwert zeigt der Link beim Land. Ungeprüfte Rohdaten.');
     if (!g || !g.ok) return head + '<p class="wt-msg">Pegeldaten gerade nicht erreichbar.</p>' + RETRY + '</section>';
     const P = window.WKPegel, cnt = k => g.list.filter(s => s.k === k).length;
     const chips = P ? '<div class="wt-chips" role="group" aria-label="Gewässerarten">' + P.KINDS.map(([k, l]) =>
@@ -224,7 +246,7 @@
         (st ? '<small class="wt-st ' + st[1] + '">' + esc(st[0]) + '</small>' : '') + '</span></button></div>' +
         (isOpen ? '<div class="wt-det">' + seriesHtml(s) + '</div>' : '') + '</div>';
     }).join('');
-    return head + chips + miss + (g.radius > 30 && hits.some(s => s.k === 'wsv') ? '<p class="wt-msg">Im Umkreis von 30 km gibt es keine Bundeswasserstraße, dafür wurde bis 80 km gesucht.</p>' : '') +
+    return head + chips + '<p class="wt-msg">Antippen zeigt den Verlauf, der Stern merkt den Pegel.</p>' + miss + (g.radius > 30 && hits.some(s => s.k === 'wsv') ? '<p class="wt-msg">Im Umkreis von 30 km gibt es keine Bundeswasserstraße, dafür wurde bis 80 km gesucht.</p>' : '') +
       '<div class="wt-gl">' + rows + '</div>' +
       (hits.length > max ? '<button class="wt-more" data-wt-more>Weitere anzeigen (' + (hits.length - max) + ')</button>' : '') + note + '</section>';
   }
@@ -302,19 +324,25 @@
     return '<div class="wt-chart">' + svg + '</div><p class="wt-cap">' + esc(cap) + '</p>' + landLink(s);
   }
 
-  function floodHtml(f) {
-    const head = '<section class="sec wt"><div class="sec-h"><h2>Abflussvorhersage</h2><span>nächste 30 Tage</span></div>';
-    if (!f || !f.ok) return head + '<p class="wt-msg">' + (f && f.empty ? 'Für diesen Ort liefert das Abflussmodell keine Werte.' : 'Abflussvorhersage gerade nicht erreichbar. Bitte später noch einmal aktualisieren.') + '</p></section>';
+  function floodCalc(f) {
     const D = f.days, ti = f.ti, now = D[ti];
     const win = (a, b) => { const v = D.slice(a, b).map(d => d.med); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
     const soon = win(ti + 2, ti + 5), base = now.med || 0.001;
-    let line, more = '';
+    let line;
     if (soon == null) line = 'Für die nächsten Tage liegen keine Werte vor.';
     else {
       const r = soon / base;
       line = r > 1.5 ? 'Der Abfluss steigt in den nächsten Tagen deutlich.' : r > 1.1 ? 'Der Abfluss steigt in den nächsten Tagen leicht.' :
         r < 0.67 ? 'Der Abfluss geht in den nächsten Tagen deutlich zurück.' : r < 0.9 ? 'Der Abfluss geht in den nächsten Tagen leicht zurück.' : 'Der Abfluss bleibt in den nächsten Tagen etwa gleich.';
     }
+    return { D, ti, now, base, line };
+  }
+  const floodSay = f => ({ say: f.ok ? floodCalc(f).line.replace('in den nächsten Tagen ', '').replace(/\.$/, '') : f.empty ? 'keine Werte für diesen Ort' : 'gerade nicht erreichbar' });
+  function floodHtml(f) {
+    const head = '<section class="sec wt"><div class="sec-h"><h2>Abflussvorhersage</h2><span>nächste 30 Tage</span></div>';
+    if (!f || !f.ok) return head + '<p class="wt-msg">' + (f && f.empty ? 'Für diesen Ort liefert das Abflussmodell keine Werte.' : 'Abflussvorhersage gerade nicht erreichbar. Bitte später noch einmal aktualisieren.') + '</p></section>';
+    const { D, ti, now, base, line } = floodCalc(f);
+    let more = '';
     const w2 = D[Math.min(ti + 14, D.length - 1)];
     if (w2 && w2.p25 != null && w2.p75 != null && w2.med > 0 && (w2.p75 - w2.p25) / w2.med > 0.8) more += ' Ab der zweiten Woche gehen die Modellläufe weit auseinander.';
     const peak = D.slice(ti + 1).reduce((a, d) => d.max != null && (!a || d.max > a.max) ? d : a, null);
@@ -325,8 +353,8 @@
       (d7.p25 != null && d7.p75 != null ? 'Wahrscheinlich ' + big(d7.p25) + ' bis ' + big(d7.p75) : '') + '</div></div></div>';
     const small = f.days.reduce((m, d) => Math.max(m, d.med), 0) < 2;
     return head + '<p class="wt-lead">' + esc(line) + '</p>' + (more ? '<p class="wt-sub">' + esc(more.trim()) + '</p>' : '') + plume(D, ti) + stats +
-      '<p class="wt-note">Modellrechnung GloFAS (Copernicus) auf grobem Raster von etwa 5 km. Gezeigt wird der größte Fluss im Umkreis von rund 10 km (' + kmTxt(f.dist) + ' vom Ort)' +
-      (small ? ', hier offenbar nur ein kleines Gewässer' : '') + '. Die Werte können deutlich von Pegelmessungen abweichen.</p></section>';
+      why('Modellrechnung GloFAS (Copernicus) auf grobem Raster von etwa 5 km. Gezeigt wird der größte Fluss im Umkreis von rund 10 km (' + kmTxt(f.dist) + ' vom Ort)' +
+      (small ? ', hier offenbar nur ein kleines Gewässer' : '') + '. Die Werte können deutlich von Pegelmessungen abweichen.') + '</section>';
   }
 
   // Fächer wie der Modellfächer: Band min–max hell, p25–p75 dunkler, Median als Linie, Markierung „heute“
@@ -418,12 +446,12 @@
   }
 
   function damsHtml(d) {
-    if (!d || !d.ok) return ''; // keine Datei oder nicht lesbar: still weglassen
     const head = '<section class="sec wt"><div class="sec-h"><h2>Talsperren</h2><span>' + 'antippen für Verlauf' + '</span></div>';
+    if (!d || !d.ok) return head + '<p class="wt-msg">Füllstände gerade nicht erreichbar.</p></section>';
     if (!d.list.length) return head + '<p class="wt-msg">Für diese Region sind noch keine Talsperrendaten eingebunden.</p></section>';
-    const rows = d.list.map(r => {
+    const rows = (damAll ? d.list : d.list.slice(0, 5)).map(r => {
       damPos.set(r.id, r);
-      let pc = r.percent != null ? r.percent : r.volume_hm3 != null && r.capacity_hm3 ? r.volume_hm3 / r.capacity_hm3 * 100 : null;
+      const pc = damPc(r);
       const w = pc == null ? 0 : Math.max(0, Math.min(100, pc));
       const vol = r.volume_hm3 != null && r.capacity_hm3 != null ? fmt(r.volume_hm3, 1) + ' von ' + fmt(r.capacity_hm3, 1) + ' Mio. m³' : r.capacity_hm3 != null ? 'Stauraum ' + fmt(r.capacity_hm3, 1) + ' Mio. m³' : '';
       const meta = [kmTxt(r.dist) + ' entfernt', r.operator, r.date ? 'Stand ' + dDE(r.date) : ''].filter(Boolean).join(', ');
@@ -432,7 +460,7 @@
         '<span class="wt-bar" role="img" aria-label="' + esc(r.name) + ' zu ' + (pc == null ? 'unbekannt' : fmt(pc) + ' Prozent') + ' gefüllt"><i' + (am ? ' class="' + am.c + '"' : '') + ' style="width:' + w.toFixed(1) + '%"></i></span>' +
         '<span class="wt-rs">' + (am ? '<span class="wt-st amp ' + am.c + '">' + am.t + '</span>' + (vol ? ', ' : '<br>') : '') + esc(vol) + (vol ? '<br>' : '') + esc(meta) + '</span></button>' + (isOpen ? '<div class="wt-det">' + damHtml(r, pc) + '</div>' : '') + '</div>';
     }).join('');
-    return head + '<div class="wt-rl">' + rows + '</div><p class="wt-note">Grün: ab 70 % gefüllt, Gelb: 40 bis 70 %, Rot: unter 40 %. Füllstände nach Angaben der Betreiber, Entfernung bis 150 km vom Ort.</p></section>';
+    return head + '<p class="wt-msg">Antippen zeigt den Verlauf.</p><div class="wt-rl">' + rows + '</div>' + (!damAll && d.list.length > 5 ? '<button class="wt-more" data-wt-dams>Weitere anzeigen (' + (d.list.length - 5) + ')</button>' : '') + why('Grün: ab 70 % gefüllt, Gelb: 40 bis 70 %, Rot: unter 40 %. Füllstände nach Angaben der Betreiber, Entfernung bis 150 km vom Ort.') + '</section>';
   }
 
   // ---------- Klicks ----------
@@ -452,6 +480,7 @@
       const k = ev.target.closest('[data-wt-k]');
       if (k) { WKPegel.toggle(k.getAttribute('data-wt-k')); limit = STEP; if (rerenderFn) rerenderFn(); return; }
       if (ev.target.closest('[data-wt-more]')) { limit += 12; if (rerenderFn) rerenderFn(); return; }
+      if (ev.target.closest('[data-wt-dams]')) { damAll = true; if (rerenderFn) rerenderFn(); return; }
       const rg = ev.target.closest('[data-wt-range]');
       if (rg) { damRange = +rg.getAttribute('data-wt-range'); if (rerenderFn) rerenderFn(); return; }
       const dm = ev.target.closest('[data-wt-dam]');
@@ -476,5 +505,5 @@
     });
   }
 
-  window.WKWater = { load, html, bind };
+  window.WKWater = { load, parts, bind };
 })();

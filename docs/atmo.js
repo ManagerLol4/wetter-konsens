@@ -364,18 +364,52 @@
       return ds.length ? name + ' für ' + ds.map(d => dayLabel(d.date, today)).join(', ') + ' nur aus ' + Math.min(...ds.map(d => d.n[k])) + ' Läufen' : '';
     }).filter(Boolean);
     return sec(title, 'aus Ensemble-Läufen',
-      '<p class="at-note">Gerechnet aus ' + e.total + ' Ensemble-Mitgliedern: ' + esc(parts.join(' und ')) + '. Jedes Mitglied ist ein leicht veränderter Modelllauf. Der Anteil der Läufe, die ein Ereignis zeigen, ist die Chance dafür.</p>' +
+      '<p class="at-note">So wahrscheinlich ist es an den einzelnen Tagen.</p>' +
       '<div class="at-ens-w"><table class="at-ens"><thead><tr><th scope="col">Tag</th><th scope="col">Regen<small>ab 1 mm</small></th><th scope="col">Viel Regen<small>ab 10 mm</small></th>' +
       '<th scope="col">Frost<small>unter 0 °C</small></th><th scope="col">Sturmböen<small>ab 75 km/h</small></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-      (few.length ? '<p class="at-note">' + esc(few.join('. ')) + '.</p>' : ''));
+      (few.length ? '<p class="at-note">' + esc(few.join('. ')) + '.</p>' : '') +
+      '<details class="wt-why"><summary>Erklärung und Quellen</summary><p class="at-note">Gerechnet aus ' + e.total + ' Ensemble-Mitgliedern: ' + esc(parts.join(' und ')) + '. Jedes Mitglied ist ein leicht veränderter Modelllauf. Der Anteil der Läufe, die ein Ereignis zeigen, ist die Chance dafür.</p></details>');
   }
 
-  function html(data, loc) {
-    if (!data) return '<section class="sec at-sec"><div class="sec-h"><h2>Luft und Atmosphäre</h2></div>' +
-      '<p class="muted at-wait">Luftqualität, Pollen und Wahrscheinlichkeiten' + (loc && loc.name ? ' für ' + esc(loc.name) : '') + ' werden geladen …</p></section>';
-    const part = (fn, ...a) => { try { return fn(...a); } catch (e) { console.warn('atmo', e); return ''; } };
-    return part(airHtml, data.air) + part(pollenHtml, data.air, data.dwd) + part(wxHtml, data.wx) + part(ensHtml, data.ens);
+  // Kurzfassung je Bereich für die zugeklappte Zeile: { say, c } mit c = Ampelfarbe g, y, r
+  const NA = { say: 'gerade nicht erreichbar' };
+  function airSay(a) {
+    if (a.error) return NA;
+    const v = a.cur.aqi, i = v == null ? -1 : aqiStep(v);
+    return { c: i < 0 ? null : i < 2 ? 'g' : i < 3 ? 'y' : 'r', say: [i < 0 ? 'kein Luftindex' : 'Luft ' + AQI[i].name, a.uvMax != null ? 'UV heute ' + uvStep(a.uvMax).name : ''].filter(Boolean).join(', ') };
+  }
+  function pollenSay(a, dwd) {
+    let L = dwd ? dwd.pollen.map(p => ({ n: p.name, v: dwdVal(p.today), t: shortLeg(dwd.legend[p.today] || p.today) })) : [];
+    if (!L.some(p => p.v != null)) { // ohne DWD-Werte das Modell
+      if (a.error) return NA;
+      if (a.pollenNA) return { say: 'keine Werte für diesen Ort' };
+      L = OM_POLLEN.map((p, i) => { const v = omPolLevel(p, a.pollen[i].today); return { n: p.name, v, t: POL_NAME[v] }; });
+    }
+    L = L.filter(p => p.v > 0).sort((x, y) => y.v - x.v);
+    if (!L.length) return { c: 'g', say: 'Heute keine Pollen' };
+    return { c: L[0].v >= 2.5 ? 'r' : L[0].v >= 1.5 ? 'y' : 'g', say: L.slice(0, 2).map(p => p.n + ' ' + p.t).join(', ') + (L.length > 2 ? ' und ' + (L.length - 2) + ' mehr' : '') };
+  }
+  function wxSay(w) {
+    if (w.error || w.pres == null) return NA;
+    const d = w.pres3 != null ? w.pres - w.pres3 : null;
+    return { say: 'Luftdruck ' + fmt(w.pres) + ' hPa' + (d == null ? '' : Math.abs(d) < 0.5 ? ', gleichbleibend' : d > 0 ? ', steigend' : ', fallend') };
+  }
+  function ensSay(e) {
+    if (e.error || !e.total || !e.days.length) return NA;
+    const today = dk(Date.now() / 1000, e.off), top = k => e.days.reduce((m, d) => d[k] != null && (!m || d[k] > m[k]) ? d : m, null);
+    const one = (k, n) => { const d = top(k); return d && d[k] >= 20 ? n + ' ' + dayLabel(d.date, today).replace(/^(Heute|Morgen)$/, x => x.toLowerCase()) + ' ' + d[k] + ' %' : ''; };
+    return { say: [one('gust', 'Sturmböen'), one('p1', 'Regen'), one('frost', 'Frost')].filter(Boolean).slice(0, 2).join(', ') || 'weder Regen noch Frost oder Sturm wahrscheinlich' };
   }
 
-  window.WKAtmo = { load, html };
+  function parts(data) {
+    const p = (id, title, say, fn, ...a) => {
+      if (!data) return { id, title, say: 'lädt …', html: '<p class="muted at-wait">Lädt …</p>' };
+      try { return { id, title, ...say(...a), html: fn(...a) }; } catch (e) { console.warn('atmo', e); return { id, title, ...NA, html: errP('Dieser Teil ist gerade nicht verfügbar.') }; }
+    };
+    const d = data || {};
+    return [p('e-air', 'Luftqualität und UV', airSay, airHtml, d.air), p('e-pollen', 'Pollenflug', pollenSay, pollenHtml, d.air, d.dwd),
+      p('e-ens', 'Regen, Frost und Sturm 7 Tage', ensSay, ensHtml, d.ens), p('e-wx', 'Luftdruck, Sicht und Sonne', wxSay, wxHtml, d.wx)];
+  }
+
+  window.WKAtmo = { load, parts };
 })();

@@ -314,7 +314,13 @@ nav.bottom .badge { position: absolute; top: 7px; left: calc(50% + 6px); backgro
 #crash button.main { background: var(--rain); color: #fff; border-color: var(--rain); }
 
 /* ---------- Bereich Umwelt (erweiterter Modus) ---------- */
-.envwrap .envcol > .sec:first-child { margin-top: 18px; }
+.envwrap .envcol { margin-top: 18px; }
+.fold > summary .amp { display: inline-block; width: 11px; height: 11px; margin-right: 7px; border-radius: 50%; background: var(--ok); }
+.fold > summary .amp.y { background: var(--sun); }
+.fold > summary .amp.r { background: var(--severe); }
+.wt-why { margin-top: 10px; }
+.wt-why > summary { padding: 10px 0; font-size: 14px; color: var(--muted); cursor: pointer; }
+.wt-why > p { margin-top: 0; }
 
 /* ---------- Startseite: aufklappbare Zeilen unter „Mehr zum Wetter“ ---------- */
 .folds { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--rule); }

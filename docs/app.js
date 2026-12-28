@@ -255,11 +255,11 @@
   }
 
   // Aufklappbare Zeile; offen/zu wird gemerkt (S.settings.open). hint null = Untertitel aus dem Abschnittskopf übernehmen
-  function fold(id, title, hint, html) {
+  function fold(id, title, hint, html, c) { // c = Ampelfarbe g, y, r vor dem Untertitel
     if (!html) return '';
     if (hint == null) { const m = html.match(/<div class="sec-h"><h2>[^<]*<\/h2><span>([^<]*)<\/span>/); hint = m ? m[1] : ''; }
     const open = !!(S.settings.open || {})[id];
-    return '<details class="fold" data-fold="' + id + '"' + (open ? ' open' : '') + '><summary><b>' + esc(title) + '</b>' + (hint ? '<span>' + esc(hint) + '</span>' : '') + '</summary><div class="fold-b">' + html + '</div></details>';
+    return '<details class="fold" data-fold="' + id + '"' + (open ? ' open' : '') + '><summary><b>' + esc(title) + '</b>' + (hint ? '<span>' + (c ? '<i class="amp ' + c + '"></i>' : '') + esc(hint) + '</span>' : '') + '</summary><div class="fold-b">' + html + '</div></details>';
   }
 
   // Modell-Rangliste (skill.js): erst abrufen, wenn der Abschnitt offen ist oder die Gewichtung läuft
@@ -639,14 +639,15 @@
     const ek = '|' + loc.id + '|' + loc.lat + ',' + loc.lon; // mit Position: „Standort“ wandert
     await loadEnvLib();
     const mods = [['water', window.WKWater], ['atmo', window.WKAtmo]];
-    const col = (key, mod) => {
+    const col = (key, mod, title) => '<div class="envcol folds"><h2 class="folds-h">' + title + '</h2>' + colBody(key, mod) + '</div>';
+    const colBody = (key, mod) => {
       if (!mod) return '<p class="muted">Dieser Teil konnte nicht geladen werden. Prüfe die Internetverbindung.</p>';
-      try { return mod.html(envData[key + ek] || null, l); } catch (e) { console.warn(key, e); return '<p class="muted">Dieser Teil ist gerade nicht verfügbar.</p>'; }
+      try { return mod.parts(envData[key + ek] || null, l).map(p => fold(p.id, p.title, p.say, p.html, p.c)).join(''); } catch (e) { console.warn(key, e); return '<p class="muted">Dieser Teil ist gerade nicht verfügbar.</p>'; }
     };
     const draw = () => {
       if (S.view !== 'env' || S.active !== loc.id) return;
-      v.innerHTML = '<div class="ph"><h1>Umwelt</h1><p>Wasser, Luft und Wahrscheinlichkeiten für ' + esc(l.name) + '</p></div>' +
-        '<div class="wrap envwrap"><div class="envcol">' + col('water', window.WKWater) + '</div><div class="envcol">' + col('atmo', window.WKAtmo) + '</div></div>';
+      v.innerHTML = '<div class="ph"><h1>Umwelt</h1><p>' + esc(l.name) + '. Tippe auf eine Zeile für mehr.</p></div>' +
+        '<div class="wrap envwrap">' + col('water', window.WKWater, 'Wasser') + col('atmo', window.WKAtmo, 'Luft und Wetter') + '</div>';
       if (window.WKWater && WKWater.bind) WKWater.bind(v, draw);
     };
     draw();
@@ -844,7 +845,7 @@
   function bind() {
     document.querySelector('nav.bottom').onclick = e => { const b = e.target.closest('[data-view]'); if (b) go(b.dataset.view); };
     // aufklappbare Zeilen der Startseite und Einstellungen: offen/zu merken (toggle bubbelt nicht, daher Capture)
-    for (const id of ['#view-weather', '#view-settings']) $(id).addEventListener('toggle', e => {
+    for (const id of ['#view-weather', '#view-settings', '#view-env']) $(id).addEventListener('toggle', e => {
       const f = e.target.dataset && e.target.dataset.fold; if (!f) return;
       if (!!(S.settings.open || {})[f] === e.target.open) return;
       S.settings.open = { ...(S.settings.open || {}), [f]: e.target.open };
