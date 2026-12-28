@@ -96,7 +96,7 @@
   // Anpassung für einen Ort: höchstens ein Abruf in 12 Stunden; hist = Ergebnis von history()
   function correction(loc, sel, pws, w, hist, done) {
     const k = 'corr_' + loc.id, tag = (sel === 'pws' ? pws.id : 'dwd') + (w ? '+' : ''), c = mem[k];
-    const ok = s => s && s.tag === tag && Date.now() - s.at < 12 * HOUR && Math.abs(s.lat - loc.lat) < 0.03 && Math.abs(s.lon - loc.lon) < 0.05;
+    const ok = s => s && s.tag === tag && (sel !== 'pws' || s.d <= 2) && Date.now() - s.at < 12 * HOUR && Math.abs(s.lat - loc.lat) < 0.03 && Math.abs(s.lon - loc.lon) < 0.05;
     if (ok(c)) return c;
     if (!busy[k] && !(failed[k] && Date.now() - failed[k] < 10 * 6e4)) {
       if (!hist) { // gespeicherten Stand schon verwenden, bis der Verlauf da ist
@@ -106,7 +106,7 @@
       busy[k] = true;
       (async () => {
         let s = await WK.load(k, null);
-        if (!ok(s)) { s = { at: Date.now(), tag, lat: loc.lat, lon: loc.lon, ...fit(hist.h, await forecastBefore(loc, w)) }; await WK.save(k, s).catch(() => {}); }
+        if (!ok(s)) { s = { at: Date.now(), tag, lat: loc.lat, lon: loc.lon, d: sel === 'pws' ? pws.d : undefined, ...fit(hist.h, await forecastBefore(loc, w)) }; await WK.save(k, s).catch(() => {}); }
         mem[k] = s;
       })().catch(e => { failed[k] = Date.now(); console.warn('Anpassung', e.message); }).then(() => { busy[k] = false; done(); });
     }

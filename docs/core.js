@@ -147,7 +147,8 @@
   // gewählte Station: '' (keine) | 'dwd' | 'pws' | 'sc:Breite,Länge'
   function topSel(s) { const ok = !!(s.pwsId && s.pwsKey), t = s.topSt; return t == null ? (ok ? 'pws' : '') : t === 'pws' && !ok ? '' : t; }
   // Anpassung an die Station aus dem Speicher, falls sie zur Auswahl passt und hilft
-  function corrOf(c, s) { const t = topSel(s); return s.corr !== false && c && c.use && (t === 'pws' || t === 'dwd') && c.tag === (t === 'pws' ? s.pwsId : 'dwd') + (s.weighted ? '+' : '') ? c.c : null; }
+  // (d = Entfernung der eigenen Station beim Berechnen: höchstens 2 km, und der Ort darf sich seitdem kaum bewegt haben)
+  function corrOf(c, s, loc) { const t = topSel(s); if (t === 'pws' && c && (!(c.d <= 2) || (loc && (Math.abs(c.lat - loc.lat) > 0.01 || Math.abs(c.lon - loc.lon) > 0.015)))) return null; return s.corr !== false && c && c.use && (t === 'pws' || t === 'dwd') && c.tag === (t === 'pws' ? s.pwsId : 'dwd') + (s.weighted ? '+' : '') ? c.c : null; }
   function localHour(epoch, off) { return new Date((epoch + off) * 1000).getUTCHours(); }
 
   // ---------- Abruf ----------
@@ -305,7 +306,7 @@
       }
       if (omR.status !== 'fulfilled' && prev.offset != null) { offset = prev.offset; tz = prev.tz; }
     }
-    return { v: DATA_VERSION, fetched: Date.now(), offset, tz, series, alerts, nina, status, kept, radar: raR.status === 'fulfilled' ? raR.value : null, w: (skR.value && skR.value.w) || null, corr: corrOf(coR.value, settings) };
+    return { v: DATA_VERSION, fetched: Date.now(), offset, tz, series, alerts, nina, status, kept, radar: raR.status === 'fulfilled' ? raR.value : null, w: (skR.value && skR.value.w) || null, corr: corrOf(coR.value, settings, loc) };
   }
 
   // Punktvorhersage für einen angetippten Kartenpunkt: wenige Quellen, nur 3 Tage

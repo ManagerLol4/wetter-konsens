@@ -11,6 +11,12 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v51 – 28.12.2026 – ManagerLol4 (mit Claude)
+- **Station von Weather Underground nur noch bis 2 km** um den Ort (vorher 25 km). Weiter weg steht oben der Durchschnitt der Modelle, auch Anpassung der Vorhersage,
+  Abschnitt „Gemessen“ und Übergabe ans Widget lassen die Station dann weg. Die Einstellungen zeigen die Entfernung.
+- Beim „Aktuellen Standort“ wird die Entfernung nach jeder Bewegung neu gerechnet.
+- Technik: `PWS_KM`, `near()` in `docs/obs.js`, `corrOf()` in `docs/core.js`.
+
 ## v50 – 27.12.2026 – ManagerLol4 (mit Claude)
 - **Ampelfarben** für Pegel und Talsperren, in der Liste und auf der Karte, immer mit Text dazu.
   Pegel: Grün = üblicher Stand, Gelb = eher niedrig oder erhöht, Rot = Niedrig- oder Hochwasser. Talsperren: Grün ab 70 %, Gelb ab 40 %, darunter Rot.

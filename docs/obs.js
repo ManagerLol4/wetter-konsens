@@ -27,28 +27,41 @@
   const cache = new Map();
 
   // Eigene Station bei Weather Underground: Kennung und Schlüssel trägt man in den Einstellungen ein, sie bleiben auf dem Gerät.
-  // Nur für Orte im Umkreis von 25 km
+  // Nur für Orte im Umkreis von 2 km, weiter weg sagt der Wert nichts mehr über den Ort. Sonst { far: Entfernung in km }.
+  // Der Standort der Station wird gemerkt, damit für weiter entfernte Orte gar nicht erst abgerufen wird
+  const PWS_KM = 2, POS = 'wk-pws-pos';
+  const pwsPos = id => { try { const p = JSON.parse(localStorage.getItem(POS)); return p && p.id === id ? p : null; } catch (e) { return null; } };
   async function loadPws(loc, pws) {
     if (!pws || !pws.id || !pws.key) return null;
+    const p = pwsPos(pws.id);
+    if (p && Date.now() - p.at < 7 * 864e5 && km(loc, p) > PWS_KM) return { far: km(loc, p) };
     const r = await fetch('https://api.weather.com/v2/pws/observations/current?format=json&units=m&numericPrecision=decimal&stationId=' + encodeURIComponent(pws.id) + '&apiKey=' + encodeURIComponent(pws.key));
     if (r.status === 204) return { err: 'Die Station sendet gerade keine Werte.' };
     if (!r.ok) return { err: r.status === 401 || r.status === 403 ? 'Der Schlüssel für die Station wird nicht angenommen.' : 'Station nicht erreichbar (Fehler ' + r.status + ').' };
     const o = ((await r.json()).observations || [])[0], m = o && o.metric;
     if (!m || m.temp == null) return { err: 'Die Station sendet gerade keine Werte.' };
     const d = km(loc, o), ts = o.epoch * 1000;
-    if (d > 25) return null;
+    try { localStorage.setItem(POS, JSON.stringify({ id: pws.id, lat: o.lat, lon: o.lon, at: Date.now() })); } catch (e) { /* spart nur Abrufe */ }
+    if (!(d <= PWS_KM)) return { far: d };
     if (Date.now() - ts > 90 * 6e4) return { err: 'Die Station hat seit über 90 Minuten nichts gesendet.' };
-    return { name: pws.name || o.neighborhood || o.stationID, d, ts, t: m.temp, h: o.humidity, dew: m.dewpt, w: m.windSpeed, g: m.windGust, wd: o.winddir, rate: m.precipRate, sum: m.precipTotal };
+    return { name: pws.name || o.neighborhood || o.stationID, lat: o.lat, lon: o.lon, d, ts, t: m.temp, h: o.humidity, dew: m.dewpt, w: m.windSpeed, g: m.windGust, wd: o.winddir, rate: m.precipRate, sum: m.precipTotal };
   }
 
   async function load(loc, pws) {
     const key = loc.lat.toFixed(3) + ',' + loc.lon.toFixed(3) + (pws ? pws.id + pws.key + pws.name : ''), c = cache.get(key);
     if (c && Date.now() - c.at < 10 * 6e4) return c;
     const [dwd, priv, own] = await Promise.all([loadDwd(loc).catch(() => null), loadPriv(loc).catch(() => null), loadPws(loc, pws).catch(() => ({ err: 'Station nicht erreichbar.' }))]);
-    const o = { at: Date.now(), dwd, priv, own };
+    const o = { at: Date.now(), la: loc.lat, lo: loc.lon, dwd, priv, own: own && own.far != null ? null : own, far: own && own.far != null ? own.far : null };
     cache.set(key, o);
     return o;
   }
+  // Gespeicherte Werte für den jetzigen Standort: Entfernung zur eigenen Station neu rechnen, der Ort „Aktueller Standort“ wandert mit
+  function near(o, loc) {
+    if (!o || !o.own || o.own.err) return o;
+    const d = o.own.lat == null ? null : km(loc, o.own);
+    return d != null && d <= PWS_KM ? { ...o, own: { ...o.own, d } } : { ...o, own: null, far: d };
+  }
+  const moved = (o, loc) => o.la != null && km({ lat: o.la, lon: o.lo }, loc) > 0.5;
   async function loadDwd(loc) {
     const j = await fetch('https://api.brightsky.dev/current_weather?lat=' + loc.lat + '&lon=' + loc.lon + '&max_dist=40000').then(r => r.ok ? r.json() : null);
     if (!j || !j.weather || j.weather.temperature == null) return null;
@@ -106,7 +119,7 @@
     const s = o.own;
     if (s && s.err) own = '<p class="ob-cmp">Eigene Station: ' + esc(s.err) + '</p>';
     else if (s) own = '<h3 class="ob-own">Station ' + esc(s.name) + '<span>' + age(s.ts) + '</span></h3><div class="stats">' +
-      stat('Temperatur', f1(s.t) + '°', s.d < 1 ? 'unter 1 km entfernt' : Math.round(s.d) + ' km entfernt') +
+      stat('Temperatur', f1(s.t) + '°', s.d < 1 ? 'unter 1 km entfernt' : f1(s.d) + ' km entfernt') +
       stat('Luftfeuchte', s.h != null ? Math.round(s.h) + ' %' : '–', s.dew != null ? 'Taupunkt ' + f1(s.dew) + '°' : '') +
       stat('Wind', s.w != null ? Math.round(s.w) + ' km/h' : '–', [s.w ? 'aus ' + dirName(s.wd) : '', s.g != null ? 'Böen ' + Math.round(s.g) + ' km/h' : ''].filter(Boolean).join(', ')) +
       stat('Regen heute', s.sum != null ? f1(s.sum) + ' mm' : '–', s.rate ? 'gerade ' + f1(s.rate) + ' mm/h' : 'gerade trocken') + '</div><h3 class="ob-own">Weitere Messungen</h3>';
@@ -137,5 +150,5 @@
       '<p class="ob-src">Quellen: Deutscher Wetterdienst über Bright Sky; private Stationen von <a href="https://sensor.community" target="_blank" rel="noopener">Sensor.Community</a> (ODbL), offensichtliche Ausreißer herausgefiltert' + (s && !s.err ? '; Station ' + esc(s.name) + ' über Weather Underground' : '') + '.</p></section>';
   }
 
-  window.WKObs = { load, top, topLine, choices, f1, heroLine, html, sensors };
+  window.WKObs = { PWS_KM, load, near, moved, top, topLine, choices, f1, heroLine, html, sensors };
 })();

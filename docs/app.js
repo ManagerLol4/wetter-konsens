@@ -297,7 +297,7 @@
     if (!window.WKStation || !loc) return null;
     const sel = topSel(), can = sel === 'dwd' || (sel === 'pws' && !!topOf(loc)), open = !S.settings.big && !!(S.settings.open || {}).obs;
     if (!open && !(can && S.settings.corr !== false)) return null;
-    const st = S.settings, use = can ? sel : 'dwd', pws = { id: st.pwsId, key: st.pwsKey }, l = { ...loc };
+    const st = S.settings, use = can ? sel : 'dwd', pws = { id: st.pwsId, key: st.pwsKey, d: can && sel === 'pws' ? obsOf(loc).own.d : null }, l = { ...loc };
     const again = () => { applyCorr(l); if (S.view === 'weather' && S.active === l.id) keepScroll(renderWeather); };
     const hist = WKStation.history(l, use, pws, again);
     const w = st.weighted ? (S.data[l.id] || {}).w : null;
@@ -309,11 +309,12 @@
     const c = S.settings.corr === false || !s || !s.can ? null : s.corr ? WK.corrOf(s.corr, S.settings) : d.corr || null;
     if (JSON.stringify(d.corr || null) !== JSON.stringify(c)) { d.corr = c; consMemo.delete(d); WK.save('data_' + loc.id, d).catch(() => {}); }
   }
-  const topOf = loc => window.WKObs ? WKObs.top(S.obs[loc.id], topSel(), S.settings.topName) : null;
-  const needObs = loc => { const o = S.obs[loc.id]; return !o || Date.now() - o.at > 10 * 6e4; };
+  const obsOf = loc => window.WKObs ? WKObs.near(S.obs[loc.id], loc) : S.obs[loc.id];
+  const topOf = loc => window.WKObs ? WKObs.top(obsOf(loc), topSel(), S.settings.topName) : null;
+  const needObs = loc => { const o = S.obs[loc.id]; return !o || Date.now() - o.at > 10 * 6e4 || WKObs.moved(o, loc); };
   function obsHtml(loc, cons) {
     if (!window.WKObs) return '';
-    const o = S.obs[loc.id];
+    const o = obsOf(loc);
     if (needObs(loc) && !obsBusy[loc.id]) {
       obsBusy[loc.id] = true;
       WKObs.load(loc, { id: S.settings.pwsId, key: S.settings.pwsKey, name: S.settings.pwsName }).then(r => {
@@ -321,7 +322,7 @@
         const old = S.obs[loc.id]; if (old) for (const k of ['dwd', 'priv']) if (!r[k] && old[k]) r = { ...r, [k]: old[k] };
         S.obs[loc.id] = r; keepObs();
         if (S.view === 'weather' && S.active === loc.id) keepScroll(renderWeather);
-        const sl = S.view === 'settings' && S.active === loc.id && $('#s_topSt'); if (sl) sl.innerHTML = topOptions();
+        const sl = S.view === 'settings' && S.active === loc.id && $('#s_topSt'); if (sl) { sl.innerHTML = topOptions(); widgetLink(); }
       }).finally(() => { obsBusy[loc.id] = false; });
     }
     const s = station(loc);
@@ -344,7 +345,7 @@
       (today ? '<div class="hl">Heute ' + fmt(today.Tn.mean) + '° bis ' + fmt(today.Tx.mean) + '°</div>' : '') + '</div></div>' +
       '<p class="hero-line">' + esc(line) + '</p>' +
       '<div class="hero-meta"><b>' + h.n + ' Quellen</b> sagen gerade ' + fmt(h.T.min) + '° bis ' + fmt(h.T.max) + '°, ' + (own ? 'im Schnitt ' + fmt(h.T.mean) + '°, ' : '') + (data.w ? 'nach Trefferquote gewichtet, ' : '') + (data.corr ? 'an die Station angepasst, ' : '') + (age < 1 ? 'eben aktualisiert' : 'Stand vor ' + age + ' Min.') + '</div>' +
-      (window.WKObs && S.obs[loc.id] ? WKObs.heroLine(S.obs[loc.id], own ? topSel() : '') : '') +
+      (window.WKObs && S.obs[loc.id] ? WKObs.heroLine(obsOf(loc), own ? topSel() : '') : '') +
       plumeHtml(cons) + '</div>';
   }
 
@@ -760,8 +761,9 @@
   }
   // Station für die große Zahl oben, in allen drei Ansichten; die Auswahl gilt für den Ort, der gerade geöffnet ist
   function topOptions() {
-    const loc = S.locs.find(l => l.id === S.active), sel = topSel(), o = loc && S.obs[loc.id];
-    const L = [['', 'Keine, Durchschnitt der Modelle']].concat(pwsOk() ? [['pws', 'Eigene Station ' + (S.settings.pwsName || S.settings.pwsId)]] : [], window.WKObs ? WKObs.choices(o) : []);
+    const loc = S.locs.find(l => l.id === S.active), sel = topSel(), o = loc && obsOf(loc);
+    const weit = o && o.far != null ? ' (' + fmt(o.far, o.far < 10 ? 1 : 0) + ' km entfernt, hier nicht verwendet)' : '';
+    const L = [['', 'Keine, Durchschnitt der Modelle']].concat(pwsOk() ? [['pws', 'Eigene Station ' + (S.settings.pwsName || S.settings.pwsId) + weit]] : [], window.WKObs ? WKObs.choices(o) : []);
     if (!L.some(x => x[0] === sel)) L.push([sel, sel === 'dwd' ? 'Nächste DWD-Station' : 'Private Station' + (S.settings.topName ? ' in ' + S.settings.topName : '')]);
     return L.map(x => '<option value="' + esc(x[0]) + '"' + (x[0] === sel ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('');
   }
@@ -776,7 +778,7 @@
   }
   async function widgetLink() {
     const loc = S.locs.find(l => l.id === S.active); if (!loc) return;
-    const st = S.settings, sel = topSel(), P = window.WKPegel, ids = P ? P.favs() : [], favs = [];
+    const st = S.settings, ob = obsOf(loc), sel = topSel() === 'pws' && ob && ob.far != null ? '' : topSel(), P = window.WKPegel, ids = P ? P.favs() : [], favs = [];
     const c = { name: locName(loc), lat: loc.lat, lon: loc.lon, sel, topName: st.topName || '', favs };
     if (sel === 'pws') c.pws = { id: st.pwsId, key: st.pwsKey, name: st.pwsName || '' };
     const set = () => { const a = $('#btnWidget'); if (a) a.href = 'wetterkonsens://setup?c=' + btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(c)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
@@ -796,7 +798,7 @@
     if (loc) obsHtml(loc, null); // Stationen in der Nähe laden
     return setFold('set_pws', 'Wetterstation in der Nähe', '<p class="grp-note">Oben auf der Wetterseite steht dann die Temperatur, die diese Station gerade misst' + (loc ? '. Zur Auswahl stehen Stationen rund um ' + esc(locName(loc)) : '') + '.</p>' +
       '<div class="set"><div class="row col"><label for="s_topSt">Station</label><select id="s_topSt" data-set="topSt">' + topOptions() + '</select></div></div>' +
-      '<details class="pws-more"' + (st.pwsId && !st.pwsKey ? ' open' : '') + '><summary>Station von Weather Underground eintragen</summary><p class="grp-note">Dafür brauchst du die Kennung der Station und einen eigenen Schlüssel (API key) von wunderground.com. Beides bleibt auf diesem Gerät.</p><div class="set">' +
+      '<details class="pws-more"' + (st.pwsId && !st.pwsKey ? ' open' : '') + '><summary>Station von Weather Underground eintragen</summary><p class="grp-note">Dafür brauchst du die Kennung der Station und einen eigenen Schlüssel (API key) von wunderground.com. Beides bleibt auf diesem Gerät. Verwendet wird die Station nur für Orte bis 2 km Entfernung, sonst steht oben der Durchschnitt der Modelle.</p><div class="set">' +
       '<div class="row"><label for="s_pwsId">Kennung der Station<span class="sub">steht auf der Seite der Station, z. B. IBERLIN123</span></label><input class="txt" type="text" id="s_pwsId" data-set="pwsId" value="' + esc(st.pwsId) + '" autocapitalize="characters" autocomplete="off" spellcheck="false"></div>' +
       '<div class="row"><label for="s_pwsName">Name des Standorts<span class="sub">steht oben beim Messwert; leer = Name aus Weather Underground</span></label><input class="txt" type="text" id="s_pwsName" data-set="pwsName" value="' + esc(st.pwsName) + '" maxlength="30" autocomplete="off"></div>' +
       '<div class="row"><label for="s_pwsKey">Schlüssel</label><input class="txt" type="password" id="s_pwsKey" data-set="pwsKey" value="' + esc(st.pwsKey) + '" autocomplete="off"></div>' + '</details>');
