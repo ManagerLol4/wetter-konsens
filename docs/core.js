@@ -264,6 +264,7 @@
 
   // prev: zuletzt gespeicherte Daten des Ortes. Fällt eine Quelle aus (z. B. HTTP 429 bei Open-Meteo),
   // werden ihre Werte von dort übernommen, solange sie höchstens 6 Std. alt sind.
+  const hasData = d => !!(d && d.series && Object.keys(d.series).length);
   async function fetchAll(loc, settings, prev) {
     settings = Object.assign({}, DEFAULT_SETTINGS, settings || {});
     const off = settings.disabled || [];
@@ -306,7 +307,12 @@
       }
       if (omR.status !== 'fulfilled' && prev.offset != null) { offset = prev.offset; tz = prev.tz; }
     }
-    return { v: DATA_VERSION, fetched: Date.now(), offset, tz, series, alerts, nina, status, kept, radar: raR.status === 'fulfilled' ? raR.value : null, w: (skR.value && skR.value.w) || null, corr: corrOf(coR.value, settings, loc) };
+    // Kein Dienst hat Werte geliefert: das leere Ergebnis nie als frisch behandeln (failed = Zeitpunkt des Fehlversuchs).
+    // Die letzten Werte bis zu 3 Tage weiter zeigen, ihr altes Alter bleibt in fetched stehen
+    const failed = Object.keys(series).length ? 0 : Date.now();
+    if (failed && hasData(prev) && (prev.v || 1) >= DATA_VERSION && failed - prev.fetched < 72 * 3600e3)
+      return { ...prev, failed, status, alerts: alR.status === 'fulfilled' ? alerts : prev.alerts || [], nina: niR.status === 'fulfilled' ? nina : prev.nina || [], radar: raR.status === 'fulfilled' ? raR.value : null };
+    return { v: DATA_VERSION, fetched: Date.now(), failed, offset, tz, series, alerts, nina, status, kept, radar: raR.status === 'fulfilled' ? raR.value : null, w: (skR.value && skR.value.w) || null, corr: corrOf(coR.value, settings, loc) };
   }
 
   // Punktvorhersage für einen angetippten Kartenpunkt: wenige Quellen, nur 3 Tage
@@ -408,6 +414,8 @@
       if (p.ts < start || p.ts > start + 48 * HOUR) continue;
       (byHour[p.ts] = byHour[p.ts] || []).push({ id, ...p });
     }
+    // mindestens 2 Quellen je Stunde; liefert überhaupt nur eine, dann eben diese
+    const need = Math.min(2, Math.max(1, ...Object.values(byHour).map(a => a.length)));
     const hourly = Object.keys(byHour).map(Number).sort((a, b) => a - b).map(ts => {
       const arr = byHour[ts];
       const T = shift(stats(arr.map(p => p.t), wt(arr)), [Math.floor(ts / HOUR) % 24]), P = stats(arr.map(p => p.p)), G = stats(arr.map(p => p.g)), C = stats(arr.map(p => p.c));
@@ -424,7 +432,7 @@
         th: ks.length ? Math.round(100 * ks.filter(k => k === 'thunder').length / ks.length) : 0,
         src: arr.map(p => ({ id: p.id, t: p.t, p: p.p, w: p.w, g: p.g, k: p.k })),
       };
-    }).filter(h => h.n >= 2);
+    }).filter(h => h.n >= need);
 
     // Täglich
     const perSource = {};
@@ -653,7 +661,7 @@
     let count = 0;
     for (const loc of locs) {
       let data = preloaded && preloaded[loc.id];
-      if (!data || now - data.fetched > 20 * 60e3) {
+      if (!data || now - (data.failed || data.fetched) > 20 * 60e3) {
         try { data = await fetchAll(loc, settings, data || await load('data_' + loc.id, null)); await save('data_' + loc.id, data); } catch (e) { continue; }
       }
       const cons = consensus(data);
@@ -674,6 +682,6 @@
 
   root.WK = {
     SOURCES, OM_MODELS, DEFAULT_SETTINGS, LABEL, DATA_VERSION, fetchAll, fetchPoint, consensus, nowcast, topSel, corrOf, events, iconFor, dayName, dayKey,
-    fmt, load, save, checkAndNotify, localHour,
+    fmt, load, save, checkAndNotify, localHour, hasData,
   };
 })(typeof self !== 'undefined' ? self : this);

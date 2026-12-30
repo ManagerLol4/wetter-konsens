@@ -87,6 +87,7 @@
     const fresh = () => { refreshAll(false).then(() => { T.fresh = T.fresh || performance.now(); }); updateGps().catch(e => console.warn('GPS', e)).then(moved => { if (moved) refreshAll(false); }); };
     Promise.all(S.locs.filter(l => l !== first).map(read)).then(() => { if (S.locs.length > 1) S.view === 'weather' ? badge() : rerender(); fresh(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) fresh(); });
+    window.addEventListener('online', () => refreshAll(false));
   }
 
   async function updateGps() {
@@ -120,7 +121,18 @@
     await Promise.all(order.filter(l => force || (stale(l) && !S.loading[l.id])).map(refresh));
     notifyCheck();
   }
-  const stale = l => !S.data[l.id] || S.data[l.id].moved || (S.data[l.id].v || 1) < WK.DATA_VERSION || Date.now() - S.data[l.id].fetched > 15 * 60e3;
+  // Fehlgeschlagene Abrufe (auch leere aus älteren Fassungen) gelten nie als frisch
+  const stale = l => !S.data[l.id] || !WK.hasData(S.data[l.id]) || S.data[l.id].failed || S.data[l.id].moved || (S.data[l.id].v || 1) < WK.DATA_VERSION || Date.now() - S.data[l.id].fetched > 15 * 60e3;
+  let retryT = 0;
+  // Warum keine Werte da sind: je Dienst ein kurzer Grund, sonst ''
+  function whyFailed(data) {
+    const st = data.status || {}, om = WK.OM_MODELS.map(m => st[m.id]).find(Boolean);
+    const say = v => /429/.test(v) ? 'Tageslimit an diesem Internetanschluss erreicht' : /HTTP (\d+)/.test(v) ? 'Fehler ' + RegExp.$1 : /abort/i.test(v) ? 'antwortet nicht' : /^Fehler/.test(v) ? 'nicht erreichbar' : v;
+    return [['Open-Meteo', om], ['MET Norway', st.yr], ['DWD', st.mosmix]].filter(x => x[1] && x[1] !== 'ok').map(x => x[0] + ': ' + say(x[1])).join(', ');
+  }
+  const ageTxt = min => min < 1 ? 'eben aktualisiert' : min < 100 ? 'Stand vor ' + min + ' Min.' : 'Stand vor ' + Math.round(min / 60) + ' Std.';
+  const emptyHtml = (loc, data) => (S.loading[loc.id] ? 'Frage die Wetterdienste ab …' : 'Die Wetterdienste haben gerade keine Werte geliefert. Die App versucht es jede Minute neu.') +
+    '</p>' + (S.settings.big || S.loading[loc.id] || !whyFailed(data) ? '' : '<p class="muted">' + esc(whyFailed(data)) + '</p>') + '<button class="btn sec" data-retry>Noch einmal versuchen</button>';
   async function refresh(loc) {
     // andere Orte ändern an der Startseite nur die Zahl der Warnungen, dafür nicht alles neu zeichnen
     const paint = () => { if (loc.id === S.active || S.view !== 'weather') rerender(); else badge(); };
@@ -134,6 +146,8 @@
     } catch (e) { toast('Abruf fehlgeschlagen: ' + e.message); }
     S.loading[loc.id] = false;
     paint();
+    // kein Dienst erreichbar: solange die App offen ist, jede Minute von selbst neu versuchen
+    if (S.data[loc.id] && S.data[loc.id].failed) { clearTimeout(retryT); retryT = setTimeout(() => { if (!document.hidden) refreshAll(false); }, 60e3); }
   }
   async function notifyCheck() {
     if (!swReg || !('Notification' in window) || Notification.permission !== 'granted') return;
@@ -335,7 +349,7 @@
   function heroHtml(loc, data, cons) {
     const h = cons.now, today = cons.daily[0];
     const top = '<div class="hero-top"><div class="place">' + (loc.gps ? PIN : '') + esc(locName(loc)) + '</div><button class="refresh" id="btnRefresh" aria-label="Aktualisieren">' + (S.loading[loc.id] ? '<span class="spin">' + REFRESH + '</span>' : REFRESH) + '</button></div>';
-    if (!h) return '<div class="hero">' + top + '<p class="muted">Für diesen Ort liegen gerade keine aktuellen Werte vor.</p></div>';
+    if (!h) return '<div class="hero">' + top + '<p>' + emptyHtml(loc, data) + '</div>';
     const line = rainLine(cons, data, false);
     const age = Math.round((Date.now() - data.fetched) / 60e3);
     const own = topOf(loc); // gewählte Station: gemessener Wert statt Modellmittel als große Zahl
@@ -344,7 +358,7 @@
       '<div class="hero-side">' + WK.iconFor(h.k, h.night) + '<div class="cond">' + WK.LABEL[h.k] + '</div>' +
       (today ? '<div class="hl">Heute ' + fmt(today.Tn.mean) + '° bis ' + fmt(today.Tx.mean) + '°</div>' : '') + '</div></div>' +
       '<p class="hero-line">' + esc(line) + '</p>' +
-      '<div class="hero-meta"><b>' + h.n + ' Quellen</b> sagen gerade ' + fmt(h.T.min) + '° bis ' + fmt(h.T.max) + '°, ' + (own ? 'im Schnitt ' + fmt(h.T.mean) + '°, ' : '') + (data.w ? 'nach Trefferquote gewichtet, ' : '') + (data.corr ? 'an die Station angepasst, ' : '') + (age < 1 ? 'eben aktualisiert' : 'Stand vor ' + age + ' Min.') + '</div>' +
+      '<div class="hero-meta">' + (h.n === 1 ? '<b>Nur 1 Quelle</b> liefert gerade Werte, ' : '<b>' + h.n + ' Quellen</b> sagen gerade ' + fmt(h.T.min) + '° bis ' + fmt(h.T.max) + '°, ') + (own ? 'im Schnitt ' + fmt(h.T.mean) + '°, ' : '') + (data.w ? 'nach Trefferquote gewichtet, ' : '') + (data.corr ? 'an die Station angepasst, ' : '') + ageTxt(age) + (data.failed ? ', Wetterdienste gerade nicht erreichbar' : '') + '</div>' +
       (window.WKObs && S.obs[loc.id] ? WKObs.heroLine(obsOf(loc), own ? topSel() : '') : '') +
       plumeHtml(cons) + '</div>';
   }
@@ -372,7 +386,7 @@
   function bigHtml(loc, data, cons, evs) {
     const h = cons.now, D = cons.daily, off = cons.offset;
     const top = '<div class="hero-top"><div class="place">' + (loc.gps ? PIN : '') + esc(locName(loc)) + '</div><button class="refresh" id="btnRefresh" aria-label="Aktualisieren">' + (S.loading[loc.id] ? '<span class="spin">' + REFRESH + '</span>' : REFRESH) + '</button></div>';
-    if (!h) return '<div class="bg">' + top + '<p class="bg-say">Für diesen Ort liegen gerade keine Werte vor.</p></div>';
+    if (!h) return '<div class="bg">' + top + '<p class="bg-say">' + emptyHtml(loc, data) + '</div>';
     const today = D[0];
     const LONG = { Mo: 'Montag', Di: 'Dienstag', Mi: 'Mittwoch', Do: 'Donnerstag', Fr: 'Freitag', Sa: 'Samstag', So: 'Sonntag' };
     const dayLong = (k, ref) => { const n = cap(WK.dayName(k, ref)); return LONG[n.replace('.', '')] || n; };
@@ -410,7 +424,7 @@
       return r;
     }).join('') + '</div>';
     const age = Math.round((Date.now() - data.fetched) / 60e3);
-    return s + '<p class="bg-foot">' + (age < 1 ? 'Eben aktualisiert' : 'Stand vor ' + age + ' Minuten') + '. Zum Aktualisieren oben rechts tippen.</p></div>';
+    return s + '<p class="bg-foot">' + (data.failed ? 'Die Wetterdienste sind gerade nicht erreichbar. ' : '') + cap(ageTxt(age)).replace('Min.', 'Minuten').replace('Std.', 'Stunden') + '. Zum Aktualisieren oben rechts tippen.</p></div>';
   }
 
   // Modellfächer: Spanne aller Modelle (Band), Mittel (Linie, Farbe nach Temperatur), Regenmenge (Balken) für 36 Std.
@@ -872,7 +886,7 @@
       if (hb) { setHidden(hb.dataset.hide, hb.dataset.lv); keepScroll(renderWeather); return; }
       const rv = e.target.closest('[data-rev]');
       if (rv) { const a = rv.dataset.rev; WKStation.revClick(a); keepScroll(renderWeather); const n = document.querySelector('[data-rev="' + a + '"]'); if (n) n.focus({ preventScroll: true }); return; }
-      if (e.target.closest('#btnRefresh')) { const l = S.locs.find(x => x.id === S.active); if (l) refresh(l).then(notifyCheck); return; }
+      if (e.target.closest('#btnRefresh, [data-retry]')) { const l = S.locs.find(x => x.id === S.active); if (l) refresh(l).then(notifyCheck); return; }
       if (e.target.closest('[data-go]')) { go(e.target.closest('[data-go]').dataset.go); return; }
       // Rentnermodus: Tag auf-/zuklappen
       const bd = e.target.closest('[data-bigday]');

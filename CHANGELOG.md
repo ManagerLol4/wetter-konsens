@@ -11,6 +11,14 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## v53 – 30.12.2026 – ManagerLol4 (mit Claude)
+- **Behoben: „Für diesen Ort liegen gerade keine aktuellen Werte vor“ blieb stehen**, obwohl die Wetterdienste längst wieder erreichbar waren.
+  Ein leerer Abruf galt 15 Minuten lang als frisch und überschrieb die letzten guten Werte.
+- Sind alle Wetterdienste weg, zeigt die App bis zu 3 Tage lang die letzten Werte mit ihrem Alter und versucht es jede Minute neu.
+  Gibt es keine alten Werte, steht dort der Grund je Dienst und ein Knopf „Noch einmal versuchen“.
+- Liefert nur eine einzige Quelle Werte, werden sie jetzt gezeigt statt verworfen.
+- Technik: `failed` und `hasData()` in `docs/core.js` (`fetchAll`, `consensus`), `stale`, `whyFailed`, `emptyHtml` in `docs/app.js`.
+
 ## 30.12.2026 – ManagerLol4 (mit Claude), nur Ablauf und Home Assistant
 - **NINA-Warnungen, Talsperren, private Stationen und Regenbilder wieder alle 10 Minuten**: GitHub ließ seinen Zeitplan zuletzt stundenlang aus
   (Läufe nur alle 4 bis 8 Stunden). Jetzt stößt Home Assistant den Ablauf zusätzlich an.
