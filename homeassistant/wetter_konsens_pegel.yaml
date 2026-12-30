@@ -4,8 +4,42 @@
 shell_command:
   wetter_konsens_pegel: python3 /config/wetter_konsens/wk_pegel.py
   wetter_konsens_pegel_alarm: python3 /config/wetter_konsens/wk_pegel_alarm.py
+  wetter_konsens_ablauf: python3 /config/wetter_konsens/wk_ablauf.py
 
 automation:
+  - id: wetter_konsens_ablauf
+    alias: "Wetter-Konsens Daten-Ablauf"
+    description: "Stößt alle 10 Min. den GitHub-Ablauf der Wetter-App an (NINA-Warnungen, Talsperren, private Stationen, Regenbilder), weil GitHub seinen Zeitplan oft auslässt. Meldet sich nur in Home Assistant, wenn es nicht klappt."
+    mode: single
+    max_exceeded: silent
+    triggers:
+      # versetzt zum Pegel-Abruf, damit dessen neue Werte schon mitkommen
+      - trigger: time_pattern
+        minutes: 4
+      - trigger: time_pattern
+        minutes: 14
+      - trigger: time_pattern
+        minutes: 24
+      - trigger: time_pattern
+        minutes: 34
+      - trigger: time_pattern
+        minutes: 44
+      - trigger: time_pattern
+        minutes: 54
+    actions:
+      - action: shell_command.wetter_konsens_ablauf
+        response_variable: lauf
+        continue_on_error: true
+      - if: "{{ lauf is defined and lauf.returncode == 0 }}"
+        then:
+          - action: persistent_notification.dismiss
+            data: { notification_id: wetter_konsens_ablauf }
+        else:
+          - action: persistent_notification.create
+            data:
+              notification_id: wetter_konsens_ablauf
+              title: "Wetter-Konsens: Daten-Ablauf"
+              message: "Letzter Versuch {{ now().strftime('%d.%m. %H:%M') }}: {{ (lauf.stderr if lauf is defined else '') or 'Zeitüberschreitung' }}"
   - id: wetter_konsens_pegel
     alias: "Wetter-Konsens Pegel"
     description: "Holt alle 15 Min. die Landespegel und lädt sie für die Wetter-App hoch. Meldet sich nur in Home Assistant, wenn es nicht klappt."

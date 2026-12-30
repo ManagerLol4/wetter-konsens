@@ -6,6 +6,9 @@ on:
     branches: [main]
   schedule:
     - cron: '*/10 * * * *'
+  # GitHub hält den Zeitplan oft nicht ein, deshalb stößt Home Assistant zusätzlich alle 10 Min. an (homeassistant/wk_ablauf.py)
+  repository_dispatch:
+    types: [daten]
   workflow_dispatch:
 
 permissions:

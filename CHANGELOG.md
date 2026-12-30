@@ -11,6 +11,11 @@ Einträge immer **mit Datum und Namen** (ManagerLol4 / Luca), damit klar ist, we
 
 ---
 
+## 30.12.2026 – ManagerLol4 (mit Claude), nur Ablauf und Home Assistant
+- **NINA-Warnungen, Talsperren, private Stationen und Regenbilder wieder alle 10 Minuten**: GitHub ließ seinen Zeitplan zuletzt stundenlang aus
+  (Läufe nur alle 4 bis 8 Stunden). Jetzt stößt Home Assistant den Ablauf zusätzlich an.
+- Technik: `repository_dispatch` (Typ `daten`) in `.github/workflows/pages.yml`, neu `homeassistant/wk_ablauf.py`, Automation in `wetter_konsens_pegel.yaml`.
+
 ## v52 – 28.12.2026 – ManagerLol4 (mit Claude)
 - **Bereich Umwelt übersichtlicher**: statt sieben ausgeklappter Abschnitte eine kurze Liste, geordnet nach „Wasser“ und „Luft und Wetter“.
   Jede Zeile zeigt das Wichtigste gleich mit, wo es passt mit Ampelpunkt. Antippen klappt sie auf, offene Zeilen bleiben gemerkt.
